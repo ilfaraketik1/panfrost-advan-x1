@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "com.x1.mesa"
+    namespace = "com.driver.ax1"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.x1.mesa"
+        applicationId = "com.driver.ax1"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -147,10 +147,28 @@ val prepareNativeBinaries =
         into(nativeBinariesDst)
     }
 
+val r54PayloadSrc =
+    rootProject.layout.projectDirectory.dir("../payload_r54").asFile
+val generatedAssetsRoot =
+    layout.buildDirectory.dir("generated/assets")
+val r54PayloadDst =
+    layout.buildDirectory.dir("generated/assets/r54")
+
+val prepareR54PayloadAssets =
+    tasks.register<Copy>("prepareR54PayloadAssets") {
+        from(r54PayloadSrc)
+        into(r54PayloadDst)
+    }
+
+android.sourceSets.getByName("main").assets.srcDirs(
+    generatedAssetsRoot,
+)
+
 android.sourceSets.getByName("main").jniLibs.srcDirs(
     jniLibsRoot,
 )
 
 tasks.withType<MergeSourceSetFolders>().configureEach {
     dependsOn(prepareNativeBinaries)
+    dependsOn(prepareR54PayloadAssets)
 }

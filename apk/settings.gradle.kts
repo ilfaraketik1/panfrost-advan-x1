@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AdvanX1MesaPatcher"
+rootProject.name = "AX1Driver"
 include(":app")

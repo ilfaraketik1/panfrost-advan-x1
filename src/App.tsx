@@ -331,11 +331,12 @@ export default function App() {
       <div className="mx-auto w-full max-w-[840px] flex-1 flex flex-col px-5 py-5 gap-3.5">
         {/* Header */}
         <header className="flex items-center justify-between gap-3">
-          <h1 className="text-[22px] font-bold tracking-tight leading-tight">
-            {activePage === "mesa"
-              ? "Advan X1 — Mesa Panfrost & PanVK Patcher"
-              : "Advan X1 — Mali-G57 r54p1 Patcher"}
-          </h1>
+          <div className="flex flex-col">
+            <div className="flex items-baseline gap-2 flex-wrap">
+              <h1 className="text-[22px] font-bold tracking-tight leading-tight">AX1 DRIVER</h1>
+              <span className="text-xs font-mono text-muted">com.driver.ax1</span>
+            </div>
+          </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"

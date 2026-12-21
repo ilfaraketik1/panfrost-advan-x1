@@ -1,4 +1,4 @@
-name: Android APK (Advan X1 Mesa Patcher)
+name: Android APK (AX1 DRIVER)
 
 on:
   push:
@@ -7,6 +7,9 @@ on:
       - "apk/**"
       - "payload/payload_manifest.json"
       - "payload/system.prop"
+      - "payload_r54/advan-x1-manifest-r54p1.txt"
+      - "payload_r54/file_contexts.add"
+      - "payload_r54/payload-metadata.json"
       - ".github/workflows/android-apk.yml"
   pull_request:
     paths:
@@ -18,6 +21,11 @@ on:
         description: "Release tag di ilfaraketik1/mesa-advan-x1"
         required: false
         default: "advan-x1-latest"
+        type: string
+      r54_payload_tag:
+        description: "Release tag di ilfaraketik1/advan-x1-payload-r54"
+        required: false
+        default: "r54p1-latest"
         type: string
       release_tag:
         description: "Opsional: tag GitHub Release untuk mempublikasikan APK (kosong = artifact saja)"
@@ -35,7 +43,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build AdvanX1-Mesa-Patcher.apk
+    name: Build AX1-DRIVER.apk
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -52,7 +60,7 @@ jobs:
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
-          echo "Downloading payload from ${BASE_URL}..."
+          echo "Downloading Mesa payload from ${BASE_URL}..."
           curl -fsSL -o "${TMP_DIR}/mesa-advan-x1.zip" "${BASE_URL}/mesa-advan-x1.zip"
           curl -fsSL -o "${TMP_DIR}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt"
           curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
@@ -71,10 +79,58 @@ jobs:
             payload/vendor/lib64/egl/libGLESv2_mesa.so \
             payload/vendor/lib64/egl/libgallium_dri.so \
             payload/vendor/lib64/hw/vulkan.panvk.so; do
-            test -s "$required" || { echo "Missing required payload file: $required" >&2; exit 1; }
+            test -s "$required" || { echo "Missing required Mesa payload file: $required" >&2; exit 1; }
           done
 
           ls -lh payload/vendor/lib64/egl/ payload/vendor/lib64/hw/
+
+      - name: Download & verify Mali-G57 r54p1 payload
+        env:
+          R54_TAG: ${{ inputs.r54_payload_tag || 'r54p1-latest' }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/download/${R54_TAG}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          echo "Downloading Mali-G57 r54p1 payload from ${BASE_URL}..."
+          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip.sha256" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip.sha256"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r54p1.txt" "${BASE_URL}/advan-x1-manifest-r54p1.txt"
+          curl -fsSL -o "${TMP_DIR}/file_contexts.add" "${BASE_URL}/file_contexts.add"
+          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
+
+          (cd "${TMP_DIR}" && sha256sum -c advan-x1-payload-r54p1-packaged.zip.sha256)
+
+          mkdir -p "${TMP_DIR}/extract"
+          unzip -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip" -d "${TMP_DIR}/extract"
+
+          if [ -d "${TMP_DIR}/extract/system/vendor/lib64" ]; then
+            SRC_VENDOR="${TMP_DIR}/extract/system/vendor"
+          elif [ -d "${TMP_DIR}/extract/vendor/lib64" ]; then
+            SRC_VENDOR="${TMP_DIR}/extract/vendor"
+          else
+            echo "ERROR: Could not locate vendor/lib64 inside advan-x1-payload-r54p1-packaged.zip" >&2
+            exit 1
+          fi
+
+          rm -rf payload_r54
+          mkdir -p payload_r54/vendor
+          cp -r "${SRC_VENDOR}/." payload_r54/vendor/
+          cp "${TMP_DIR}/advan-x1-manifest-r54p1.txt" payload_r54/advan-x1-manifest-r54p1.txt
+          cp "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip.sha256" payload_r54/SHA256SUMS.txt
+          cp "${TMP_DIR}/file_contexts.add" payload_r54/file_contexts.add
+          cp "${TMP_DIR}/payload-metadata.json" payload_r54/payload-metadata.json
+          if [ -f "${TMP_DIR}/extract/module.prop" ]; then
+            cp "${TMP_DIR}/extract/module.prop" payload_r54/module.prop
+          fi
+
+          echo "Verifying all r54p1 library checksums..."
+          sed -E 's|^([a-fA-F0-9]{64})[[:space:]]+\*?/?vendor/|\1  payload_r54/vendor/|' \
+            payload_r54/advan-x1-manifest-r54p1.txt | sha256sum -c -
+
+          COUNT="$(find payload_r54/vendor/lib64 -type f -name '*.so' | wc -l)"
+          echo "Verified r54p1 payload libraries: ${COUNT}"
 
       - name: Ensure Android arm64 EROFS toolchain binaries
         run: |
@@ -174,23 +230,23 @@ jobs:
           mkdir -p out
           APK_SRC="$(find apk/app/build/outputs/apk/release -maxdepth 1 -name 'app-release*.apk' | head -n1)"
           test -n "${APK_SRC}" || { echo "APK output not found" >&2; exit 1; }
-          cp "${APK_SRC}" out/AdvanX1-Mesa-Patcher.apk
+          cp "${APK_SRC}" out/AX1-DRIVER.apk
 
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
           if [ -n "${APKSIGNER}" ]; then
-            "${APKSIGNER}" verify --print-certs out/AdvanX1-Mesa-Patcher.apk
+            "${APKSIGNER}" verify --print-certs out/AX1-DRIVER.apk
           fi
 
-          (cd out && sha256sum AdvanX1-Mesa-Patcher.apk > SHA256SUMS.txt)
+          (cd out && sha256sum AX1-DRIVER.apk > SHA256SUMS.txt)
           ls -lh out/
           cat out/SHA256SUMS.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AdvanX1-Mesa-Patcher-APK
+          name: AX1-DRIVER-APK
           path: |
-            out/AdvanX1-Mesa-Patcher.apk
+            out/AX1-DRIVER.apk
             out/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -199,14 +255,15 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.release_tag }}
-          name: "Advan X1 Mesa Patcher APK (${{ inputs.release_tag }})"
+          name: "AX1 DRIVER APK (${{ inputs.release_tag }})"
           prerelease: ${{ inputs.prerelease == true }}
           files: |
-            out/AdvanX1-Mesa-Patcher.apk
+            out/AX1-DRIVER.apk
             out/SHA256SUMS.txt
           body: |
-            APK **Advan X1 — Mesa Panfrost & PanVK Patcher** (`arm64-v8a`).
+            APK **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`).
 
-            - **Payload**: `ilfaraketik1/mesa-advan-x1` (`${{ inputs.payload_tag || 'advan-x1-latest' }}`)
+            - **Halaman 1 — Mesa Panfrost & PanVK**: `ilfaraketik1/mesa-advan-x1` (`${{ inputs.payload_tag || 'advan-x1-latest' }}`)
+            - **Halaman 2 — Mali-G57 r54p1**: `ilfaraketik1/advan-x1-payload-r54` (`${{ inputs.r54_payload_tag || 'r54p1-latest' }}`)
             - **Target**: Advan X1 (`MT6789H / Mali-G57 MC2 r0p1 0x9093`, EROFS raw)
             - **SELinux**: `u:object_r:same_process_hal_file:s0`

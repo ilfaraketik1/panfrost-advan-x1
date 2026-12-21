@@ -384,5 +384,5 @@ if (isProd) {
 }
 
 app.listen(PORT, HOST, () => {
-  console.log(`MaliVK13Patcher listening on http://${HOST}:${PORT}`);
+  console.log(`AX1 DRIVER listening on http://${HOST}:${PORT}`);
 });

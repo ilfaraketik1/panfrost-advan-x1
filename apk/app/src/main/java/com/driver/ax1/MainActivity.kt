@@ -1,4 +1,4 @@
-package com.x1.mesa
+package com.driver.ax1
 
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
@@ -47,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -86,8 +87,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import com.x1.mesa.core.PatchResult
-import com.x1.mesa.core.Patcher
+import com.driver.ax1.core.PatchResult
+import com.driver.ax1.core.Patcher
+import com.driver.ax1.core.R54Patcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,9 +123,13 @@ private val LightPalette = lightColorScheme(
     outline = Color(0xFFDCDCE0),
 )
 
+private enum class DriverPage { MESA, R54 }
+
 private val EROFS_COMPRESSORS = listOf("lz4", "lz4hc", "lzma", "deflate", "zstd")
-private const val DEFAULT_OUTPUT_FILENAME = "vendor_advan_x1_mesa.img"
-private const val PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
+private const val DEFAULT_MESA_OUTPUT = "vendor_advan_x1_mesa.img"
+private const val DEFAULT_R54_OUTPUT = "vendor_advan_x1_r54p1.img"
+private const val MESA_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
+private const val R54_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/advan-x1-payload-r54"
 private const val PATCHER_REPO_URL = "https://github.com/ilfaraketik1/panfrost-advan-x1"
 
 class MainActivity : ComponentActivity() {
@@ -163,6 +169,8 @@ private fun PatcherScreen(
 ) {
     val context = LocalContext.current
     val activity = context as ComponentActivity
+
+    var activePage by remember { mutableStateOf(DriverPage.MESA) }
     var inputUri by remember { mutableStateOf<Uri?>(null) }
     var outputUri by remember { mutableStateOf<Uri?>(null) }
     var inputName by remember { mutableStateOf("") }
@@ -170,13 +178,24 @@ private fun PatcherScreen(
     var busy by remember { mutableStateOf(false) }
     val logLines = remember { mutableStateListOf<String>() }
 
+    // Mesa options
     var loaderMode by remember { mutableStateOf(Patcher.LoaderMode.SIDE_BY_SIDE) }
+
+    // R54 options
+    var removeLibladder by remember { mutableStateOf(true) }
+    var applySelinuxRules by remember { mutableStateOf(true) }
+    var verifyChecksums by remember { mutableStateOf(true) }
+    var enforceStockMaliProps by remember { mutableStateOf(false) }
+
+    // Shared EROFS options
     var advancedOpen by remember { mutableStateOf(false) }
     var compressionAlgo by remember { mutableStateOf("lz4hc") }
     var compressionLevel by remember { mutableFloatStateOf(9f) }
     var utcInput by remember { mutableStateOf("") }
     var compressionMenuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+
+    val defaultOutputFilename = if (activePage == DriverPage.MESA) DEFAULT_MESA_OUTPUT else DEFAULT_R54_OUTPUT
 
     val pickInputLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -232,7 +251,7 @@ private fun PatcherScreen(
         val createDoc = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/octet-stream"
-            putExtra(Intent.EXTRA_TITLE, DEFAULT_OUTPUT_FILENAME)
+            putExtra(Intent.EXTRA_TITLE, defaultOutputFilename)
             addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
@@ -254,15 +273,22 @@ private fun PatcherScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = context.getString(R.string.title),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = context.getString(R.string.title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = "com.driver.ax1",
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             IconButton(onClick = { settingsOpen = true }) {
                 Icon(
                     imageVector = Icons.Filled.Settings,
@@ -272,8 +298,37 @@ private fun PatcherScreen(
             }
         }
 
+        // Page Switcher
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier.padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                TabButton(
+                    label = "Mesa Panfrost",
+                    selected = activePage == DriverPage.MESA,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = { activePage = DriverPage.MESA },
+                )
+                TabButton(
+                    label = "Mali r54p1",
+                    selected = activePage == DriverPage.R54,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = { activePage = DriverPage.R54 },
+                )
+            }
+        }
+
         Text(
-            text = context.getString(R.string.subtitle),
+            text = context.getString(
+                if (activePage == DriverPage.MESA) R.string.subtitle else R.string.subtitle_r54
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -289,7 +344,11 @@ private fun PatcherScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 FileRow(
-                    label = "Input vendor.img (stok Advan X1)",
+                    label = if (activePage == DriverPage.MESA) {
+                        "Input vendor.img (stok Advan X1)"
+                    } else {
+                        "Input vendor.img (stok Advan X1 r38p1)"
+                    },
                     value = inputName,
                     placeholder = "Ketuk untuk memilih vendor.img",
                     buttonText = "Browse",
@@ -299,34 +358,67 @@ private fun PatcherScreen(
                 FileRow(
                     label = "Output vendor.img",
                     value = outputName,
-                    placeholder = "Otomatis ke Download/$DEFAULT_OUTPUT_FILENAME",
+                    placeholder = "Otomatis ke Download/$defaultOutputFilename",
                     buttonText = "Save as",
                     enabled = !busy,
                     onClick = { openOutputFilePicker() },
                 )
 
-                Text(
-                    text = "Mode loader grafis (vendor/build.prop)",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Patcher.LoaderMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = loaderMode == mode,
-                            enabled = !busy,
-                            onClick = { loaderMode = mode },
-                            label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        )
+                if (activePage == DriverPage.MESA) {
+                    Text(
+                        text = "Mode loader grafis (vendor/build.prop)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Patcher.LoaderMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = loaderMode == mode,
+                                enabled = !busy,
+                                onClick = { loaderMode = mode },
+                                label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
+                            )
+                        }
                     }
+                } else {
+                    Text(
+                        text = "Opsi patch r54p1",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    OptionCheckbox(
+                        label = "Hapus lib64/libladder.so (deprecated r38p1)",
+                        checked = removeLibladder,
+                        enabled = !busy,
+                        onCheckedChange = { removeLibladder = it },
+                    )
+                    OptionCheckbox(
+                        label = "Tambahkan 3 aturan SELinux file_contexts.add",
+                        checked = applySelinuxRules,
+                        enabled = !busy,
+                        onCheckedChange = { applySelinuxRules = it },
+                    )
+                    OptionCheckbox(
+                        label = "Verifikasi SHA-256 seluruh 41 library",
+                        checked = verifyChecksums,
+                        enabled = !busy,
+                        onCheckedChange = { verifyChecksums = it },
+                    )
+                    OptionCheckbox(
+                        label = "Pastikan properti loader stok Mali (meow / mali)",
+                        checked = enforceStockMaliProps,
+                        enabled = !busy,
+                        onCheckedChange = { enforceStockMaliProps = it },
+                    )
                 }
             }
         }
@@ -438,17 +530,13 @@ private fun PatcherScreen(
                     return@Button
                 }
                 val ts = utcInput.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
-                val pack = Patcher.PackOptions(
-                    erofsCompression = compressionAlgo,
-                    erofsLevel = compressionLevel.toInt().let { if (it == 0) null else it },
-                    timestamp = ts,
-                    loaderMode = loaderMode,
-                )
+                val lvl = compressionLevel.toInt().let { if (it == 0) null else it }
+                val targetName = defaultOutputFilename
                 busy = true
                 logLines.clear()
                 activity.lifecycleScope.launch {
                     val targetOutput = outputUri ?: withContext(Dispatchers.IO) {
-                        createDefaultDownloadOutput(context, DEFAULT_OUTPUT_FILENAME)
+                        createDefaultDownloadOutput(context, targetName)
                     }
                     if (targetOutput == null) {
                         busy = false
@@ -456,15 +544,36 @@ private fun PatcherScreen(
                         return@launch
                     }
                     val savedLabel = if (outputUri != null) {
-                        outputName.ifBlank { DEFAULT_OUTPUT_FILENAME }
+                        outputName.ifBlank { targetName }
                     } else {
-                        "Download/$DEFAULT_OUTPUT_FILENAME"
+                        "Download/$targetName"
                     }
 
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            Patcher(context).run(inUri, targetOutput, pack) { line ->
-                                logLines.add(line)
+                            if (activePage == DriverPage.MESA) {
+                                val pack = Patcher.PackOptions(
+                                    erofsCompression = compressionAlgo,
+                                    erofsLevel = lvl,
+                                    timestamp = ts,
+                                    loaderMode = loaderMode,
+                                )
+                                Patcher(context).run(inUri, targetOutput, pack) { line ->
+                                    logLines.add(line)
+                                }
+                            } else {
+                                val opts = R54Patcher.Options(
+                                    erofsCompression = compressionAlgo,
+                                    erofsLevel = lvl,
+                                    timestamp = ts,
+                                    removeLibladder = removeLibladder,
+                                    applySelinuxRules = applySelinuxRules,
+                                    verifyChecksums = verifyChecksums,
+                                    enforceStockMaliProps = enforceStockMaliProps,
+                                )
+                                R54Patcher(context).run(inUri, targetOutput, opts) { line ->
+                                    logLines.add(line)
+                                }
                             }
                         }
                     }
@@ -498,8 +607,11 @@ private fun PatcherScreen(
                 .heightIn(min = 52.dp),
         ) {
             Text(
-                text = if (busy) context.getString(R.string.patching)
-                else context.getString(R.string.patch),
+                text = if (busy) {
+                    context.getString(R.string.patching)
+                } else {
+                    context.getString(if (activePage == DriverPage.MESA) R.string.patch else R.string.patch_r54)
+                },
                 fontWeight = FontWeight.SemiBold,
             )
         }
@@ -521,7 +633,7 @@ private fun PatcherScreen(
                 .weight(1f),
         )
 
-        CreditsRow()
+        CreditsRow(activePage)
     }
 
     if (settingsOpen) {
@@ -536,6 +648,64 @@ private fun PatcherScreen(
 
     LaunchedEffect(Unit) {
         Patcher(context).preparePayloadAsync()
+        R54Patcher(context).preparePayloadAsync()
+    }
+}
+
+@Composable
+private fun TabButton(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        shape = RoundedCornerShape(8.dp),
+        modifier = modifier.clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun OptionCheckbox(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
+    ) {
+        Checkbox(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -593,7 +763,7 @@ private fun FileRow(
 }
 
 @Composable
-private fun CreditsRow() {
+private fun CreditsRow(activePage: DriverPage) {
     val uriHandler = LocalUriHandler.current
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -601,11 +771,19 @@ private fun CreditsRow() {
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         TextButton(
-            onClick = { uriHandler.openUri(PAYLOAD_REPO_URL) },
+            onClick = {
+                uriHandler.openUri(
+                    if (activePage == DriverPage.MESA) MESA_PAYLOAD_REPO_URL else R54_PAYLOAD_REPO_URL
+                )
+            },
             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
         ) {
             Text(
-                text = "Payload: mesa-advan-x1",
+                text = if (activePage == DriverPage.MESA) {
+                    "Payload: mesa-advan-x1"
+                } else {
+                    "Payload: advan-x1-payload-r54"
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -686,8 +864,8 @@ private fun SettingsDialog(
                         )
                         Text(
                             text = "Partisi /vendor Advan X1 bertipe EROFS read-only (0 KB kosong). " +
-                                "APK ini hanya mem-patch file vendor.img yang Anda pilih — tidak " +
-                                "melakukan flashing otomatis. Selalu simpan backup vendor.img dan " +
+                                "APK AX1 DRIVER (com.driver.ax1) hanya mem-patch file vendor.img yang Anda pilih — " +
+                                "tidak melakukan flashing otomatis. Selalu simpan backup vendor.img dan " +
                                 "vbmeta.img stok sebelum flashing dengan fastboot.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

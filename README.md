@@ -89,12 +89,13 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 
 Proyek Android (`apk/`, Kotlin + Jetpack Compose) dibangun otomatis melalui workflow [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml):
 
-1. Buka tab **Actions** → pilih **Android APK (Advan X1 Mesa Patcher)** → **Run workflow**.
+1. Buka tab **Actions** → pilih **Android APK (AX1 DRIVER)** → **Run workflow**.
 2. Workflow akan otomatis:
    - Mengunduh dan memverifikasi SHA-256 `mesa-advan-x1.zip` dari `ilfaraketik1/mesa-advan-x1` (`advan-x1-latest`).
+   - Mengunduh dan memverifikasi SHA-256 arsip serta 41 checksum library `advan-x1-payload-r54p1-packaged.zip` dari `ilfaraketik1/advan-x1-payload-r54` (`r54p1-latest`).
    - Menyiapkan biner native `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`).
-   - Menjalankan `gradle --no-daemon assembleRelease` (JDK 17, Android SDK 35, Gradle 8.9).
-   - Mengunggah artifact **`AdvanX1-Mesa-Patcher-APK`** (`AdvanX1-Mesa-Patcher.apk` + `SHA256SUMS.txt`).
+   - Menjalankan `gradle --no-daemon assembleRelease` untuk **`com.driver.ax1`** (JDK 17, Android SDK 35, Gradle 8.9).
+   - Mengunggah artifact **`AX1-DRIVER-APK`** (`AX1-DRIVER.apk` + `SHA256SUMS.txt`).
 3. Jika parameter **`release_tag`** diisi saat manual dispatch, APK akan langsung dipublikasikan sebagai GitHub Release.
 4. Untuk release signing, workflow otomatis membaca secret **`SIGNING_KEY`** (Base64 keystore) bersama **`KEY_STORE_PASSWORD`**, **`KEY_ALIAS`** (opsional jika hanya 1 private key entry), dan **`KEY_PASSWORD`** (opsional jika sama dengan store password). Jika `SIGNING_KEY` belum diset (mis. di pull request), build memakai debug keystore sebagai fallback.
 
