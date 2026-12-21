@@ -39,7 +39,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
@@ -269,9 +271,12 @@ private fun PatcherScreen(
         }
     }
 
+    val scrollState = rememberScrollState()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -580,6 +585,7 @@ private fun PatcherScreen(
                     }
                     busy = false
                     result.onSuccess { meta: PatchResult ->
+                        val actualFileName = outputName.ifBlank { targetName }
                         logLines.add("")
                         logLines.add(
                             "SELESAI — ${meta.outputSize} byte disimpan ke $savedLabel " +
@@ -587,7 +593,13 @@ private fun PatcherScreen(
                                 "mode ${meta.loaderMode})."
                         )
                         logLines.add(
-                            "Flash via fastboot dengan bootloader unlocked dan vbmeta verity nonaktif."
+                            "Flash via fastboot: fastboot flash vendor $actualFileName"
+                        )
+                        logLines.add(
+                            "Via recovery: pilih vendor hasil patch ($actualFileName) lalu centang bagian vendor img."
+                        )
+                        logLines.add(
+                            "Catatan: pastikan bootloader unlocked dan vbmeta verity nonaktif."
                         )
                     }.onFailure { e ->
                         logLines.add("")
@@ -631,7 +643,7 @@ private fun PatcherScreen(
             logLines = logLines,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .height(260.dp),
         )
 
         CreditsRow(activePage)
@@ -695,12 +707,14 @@ private fun OptionCheckbox(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 38.dp)
             .clickable(enabled = enabled) { onCheckedChange(!checked) },
     ) {
         Checkbox(
             checked = checked,
             enabled = enabled,
             onCheckedChange = onCheckedChange,
+            modifier = Modifier.padding(end = 2.dp),
         )
         Text(
             text = label,

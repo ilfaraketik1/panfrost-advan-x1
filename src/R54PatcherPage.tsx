@@ -285,7 +285,13 @@ export default function R54PatcherPage() {
               `SELESAI — ${result.outputSize.toLocaleString()} byte ditulis ke ${result.outputName}.`,
             );
             appendLog(
-              "Flash via fastboot dengan bootloader terbuka dan vbmeta verity nonaktif. Simpan backup vendor.img stok!",
+              `Flash via fastboot: fastboot flash vendor ${result.outputName}`,
+            );
+            appendLog(
+              `Via recovery: pilih vendor hasil patch (${result.outputName}) lalu centang bagian vendor img.`,
+            );
+            appendLog(
+              "Catatan: pastikan bootloader terbuka dan vbmeta verity nonaktif. Simpan backup vendor.img stok!",
             );
           }
         }
@@ -775,10 +781,15 @@ export default function R54PatcherPage() {
               Unduh {doneState.result.outputName}
             </a>
           </div>
-          <div className="bg-log-bg border border-border rounded-md p-2.5 font-mono text-xs text-log-fg overflow-x-auto">
+          <div className="bg-log-bg border border-border rounded-md p-2.5 font-mono text-xs text-log-fg overflow-x-auto space-y-1">
+            <div className="text-muted"># Flash via fastboot:</div>
             <div>fastboot flash vbmeta --disable-verity --disable-verification vbmeta.img</div>
             <div>fastboot flash vendor {doneState.result.outputName}</div>
             <div>fastboot reboot</div>
+            <div className="text-muted pt-1.5">
+              # Via recovery: pilih vendor hasil patch ({doneState.result.outputName}) lalu centang
+              bagian vendor img.
+            </div>
           </div>
         </section>
       )}
