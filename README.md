@@ -1,29 +1,43 @@
-# Advan X1 — Mesa Panfrost & PanVK `vendor.img` Patcher
+# AX1 DRIVER (`com.driver.ax1`)
 
-Aplikasi web (**Node.js + Express + React**) untuk mem-patch **`vendor.img` stok Advan X1** dengan payload **Mesa Panfrost** (OpenGL ES) dan **PanVK** (Vulkan) `arm64-v8a` dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1).
+Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** untuk mem-patch **`vendor.img` stok Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan dua mode patcher terpisah:
 
-Tool ini membongkar `vendor.img`, menyisipkan 5 library Mesa `lib64/`, menambahkan entri `fs_config` serta konteks SELinux `u:object_r:same_process_hal_file:s0` di `vendor_file_contexts`, mengatur opsi loader di `vendor/build.prop`, lalu melakukan repack kembali ke image baru (EROFS atau ext4, raw atau sparse). Tool ini **tidak** mem-flash ke perangkat — hasil unduhan di-flash sendiri lewat `fastboot`.
+1. **Mesa Panfrost & PanVK** — menyisipkan 5 library Mesa OpenGL ES & Vulkan dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1).
+2. **Mali-G57 r54p1 Patcher** — upgrade stack grafis Mali `r38p1 → r54p1` (41 library `arm64-v8a` + aturan SELinux `file_contexts.add` + opsional hapus `libladder.so`) dari [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54).
+
+Tool ini membongkar `vendor.img`, menyisipkan library payload beserta entri `fs_config` dan label SELinux `u:object_r:same_process_hal_file:s0`, lalu melakukan repack kembali ke image baru. Tool ini **tidak** mem-flash otomatis ke perangkat — hasil patch di-flash manual melalui **fastboot** atau **recovery**.
+
+## Unduhan APK Publik (Tanpa Login GitHub)
+
+Build terbaru **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`) dipublikasikan otomatis ke **GitHub Releases**:
+
+- **Download APK**: [`AX1-DRIVER.apk`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/AX1-DRIVER.apk)
+- **Checksum SHA-256**: [`SHA256SUMS.txt`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/SHA256SUMS.txt)
+- **Halaman Releases**: [`github.com/ilfaraketik1/panfrost-advan-x1/releases/latest`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest)
+
+> **Catatan APK:** Versi Android hanya mendukung input **`vendor.img` EROFS raw** (tanpa biner `simg2img`/`debugfs` arm64). Jika file Anda masih sparse atau ext4, konversi dulu ke raw EROFS di PC atau gunakan versi web ini.
 
 ## Spesifikasi Perangkat Target (Advan X1)
 
 | Properti | Nilai |
 |---|---|
 | Perangkat | Advan X1 (`ADVAN/ADVAN_X1/ADVAN_X1:14/UP1A.231005.007/1751475349:user/release-keys`) |
-| SoC | MediaTek MT6789H (Helio G100 / `mt6789`) |
+| SoC | MediaTek MT6789H (Helio G99/G100 / `mt6789`) |
 | GPU | Mali-G57 2 cores `r0p1` (`0x9093`) |
 | Mali KBASE DDK | `r32p1-01eac0 (UK version 11.38)` |
 | OS / Vendor API | Android 16 (API 36) / Vendor API 31 |
-| ABI aktif | `arm64-v8a` saja (`lib64/`) |
+| ABI aktif | `arm64-v8a` (`lib64/`) |
 | Graphics Mapper | HIDL Mapper 4.0 (`ro.hardware.gralloc=common`) |
 | Partisi `/vendor` | `erofs` read-only (`415024K / 415024K`, 0 KB kosong) |
 | Loader stok | `ro.hardware.egl=meow`, `ro.hardware.vulkan=mali`, `ro.opengles.version=196610` |
+| SELinux Policy (r54p1) | `202504` (`genfs_labels_version: 202504`) |
 | Konteks SELinux HAL | `u:object_r:same_process_hal_file:s0` |
 
-## Sumber Payload
+## Dua Sumber Payload
 
-Payload diambil dari rilis GitHub [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1/releases/tag/advan-x1-latest) (`advan-x1-latest`) dan diverifikasi dengan `SHA256SUMS.txt`.
+### 1. Mesa Panfrost & PanVK (`#mesa`)
 
-Daftar library yang disisipkan ke `vendor/`:
+Diambil dari rilis [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1/releases/tag/advan-x1-latest) (`advan-x1-latest`) dan diverifikasi dengan `SHA256SUMS.txt`:
 
 ```text
 vendor/lib64/
@@ -36,9 +50,7 @@ vendor/lib64/
     └── vulkan.panvk.so
 ```
 
-Di antarmuka web tersedia tombol **Sync dari GitHub** untuk mengunduh ulang rilis `advan-x1-latest`, memverifikasi checksum SHA-256, dan memperbarui isi `payload/vendor/`.
-
-## Mode Loader Grafis (`vendor/build.prop`)
+Mode loader grafis (`vendor/build.prop`):
 
 | Mode | Perubahan di `vendor/build.prop` | Keterangan |
 |---|---|---|
@@ -46,30 +58,54 @@ Di antarmuka web tersedia tombol **Sync dari GitHub** untuk mengunduh ulang rili
 | **Aktifkan PanVK (Vulkan)** | `ro.hardware.vulkan=panvk`<br>`ro.hwui.use_vulkan=true` | Mengaktifkan Vulkan PanVK sambil mempertahankan GLES stok (`meow`). |
 | **Panfrost + PanVK (Full Mesa)** | `ro.hardware.egl=mesa`<br>`ro.hardware.vulkan=panvk`<br>`ro.opengles.version=196610` | Mengaktifkan Mesa penuh untuk OpenGL ES dan Vulkan. |
 
+### 2. Mali-G57 r54p1 Patcher (`#r54`)
+
+Diambil dari rilis [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/tag/r54p1-latest) (`r54p1-latest`) berisi **41 library `arm64-v8a`** (verifikasi SHA-256 arsip **dan** seluruh 41 file terhadap `advan-x1-manifest-r54p1.txt`):
+
+- **Ditambahkan (5)**: `android.hardware.graphics.allocator-V2-ndk.so`, `android.hardware.graphics.common-V6-ndk.so`, `libmtk_mali_user.so`, `libr54shim.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`
+- **Diubah (2)**: `egl/mt6789/libGLES_mali.so`, `libgpud.so`
+- **Dihapus (1)**: `lib64/libladder.so` (opsi aktif secara default)
+- **Identik (34)**: library pendukung grafis & MediaTek `mt6789`
+- **SELinux (`file_contexts.add`)**: menambahkan 3 aturan `u:object_r:same_process_hal_file:s0` untuk `libmtk_mali_user.so`, `libr54shim.so`, dan `vendor.mediatek.hardware.graphics-V1-ndk.so`.
+
+Opsi patch r54p1:
+- Hapus `lib64/libladder.so` (deprecated dari baseline `r38p1`)
+- Tambahkan 3 aturan SELinux dari `file_contexts.add`
+- Verifikasi SHA-256 seluruh 41 library sebelum menyalin
+- Pastikan properti loader stok Mali (`ro.hardware.egl=meow`, `ro.hardware.vulkan=mali`, `ro.hardware.gralloc=common`) — opsional
+
 ## Fitur Utama
 
-- Deteksi otomatis header `vendor.img` di browser dan server (`sparse`, raw `EROFS`, raw `ext4`).
-- Repack penuh menggunakan toolchain Linux `x86_64` bawaan di `bin/Linux/x86_64/` (`simg2img`, `extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) serta `debugfs` sistem untuk input `ext4`.
-- Penambahan otomatis entri `vendor_fs_config` dan `vendor_file_contexts` (`u:object_r:same_process_hal_file:s0`) untuk seluruh library Mesa baru.
-- Opsi repack EROFS lanjutan: pilihan kompresi (`lz4`, `lz4hc`, `lzma`, `deflate`, `zstd`), level `0–9`, dan fixed UTC timestamp.
-- Streaming log proses secara real-time, tema **Dark / Light**, inspektor payload & toolchain, dan tautan unduh hasil patch.
+- **Dua halaman terpisah** (navigasi tab **Mesa Panfrost & PanVK** dan **Mali r54p1 Patcher**, mendukung hash URL `#mesa` / `#r54`).
+- **Tampilan Android dapat di-scroll penuh** dengan panel log berukuran tetap (`260.dp`) agar tidak terpotong saat opsi lanjutan dibuka.
+- Deteksi otomatis header `vendor.img` (`sparse`, raw `EROFS`, raw `ext4`).
+- Repack menggunakan toolchain Linux `x86_64` bawaan di `bin/Linux/x86_64/` (`simg2img`, `extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) serta `debugfs` sistem untuk input `ext4`.
+- Penambahan otomatis entri `vendor_fs_config` dan `vendor_file_contexts`.
+- Opsi repack EROFS lanjutan: kompresi (`lz4`, `lz4hc`, `lzma`, `deflate`, `zstd`), level `0–9`, dan fixed UTC timestamp.
+- Inspektor payload lengkap (pencarian & filter `Semua / Baru / Diubah` pada 41 library r54p1) + tombol **Sync dari GitHub** di kedua halaman.
+- Streaming log real-time, tema **Dark / Light**, serta tautan unduh langsung hasil patch.
 
-## Prasyarat Flashing
+## Cara Flashing
 
 > **PERINGATAN:** Memodifikasi partisi `vendor` dapat menyebabkan bootloop atau brick. Selalu simpan backup `vendor.img` dan `vbmeta.img` stok sebelum flashing.
 
-Pastikan:
-1. **Bootloader terbuka (unlocked).**
-2. Anda memiliki **`vendor.img` stok** dan **`vbmeta.img` stok** yang sesuai dengan build firmware Advan X1 Anda.
-3. Anda menonaktifkan verity/verification pada `vbmeta` sebelum mem-flash `vendor` hasil patch:
+Pastikan **bootloader terbuka (unlocked)** dan verity/verification pada `vbmeta` dinonaktifkan terlebih dahulu.
+
+### Via Fastboot
 
 ```bash
 fastboot flash vbmeta --disable-verity --disable-verification vbmeta.img
-fastboot flash vendor vendor_advan_x1_mesa.img
+fastboot flash vendor <nama_file_hasil_patch>.img
 fastboot reboot
 ```
 
-## Menjalankan Aplikasi
+Contoh nama file output: `vendor_advan_x1_mesa.img` atau `vendor_advan_x1_r54p1.img`.
+
+### Via Recovery
+
+Pilih file `vendor` hasil patch (`<nama_file_hasil_patch>.img`), lalu **centang bagian `vendor img`** sebelum melakukan flash/swipe.
+
+## Menjalankan Versi Web
 
 ```bash
 # Install dependensi
@@ -78,6 +114,9 @@ npm install
 # Jalankan server development (port 3000)
 npm run dev
 
+# Cek TypeScript
+npm run lint
+
 # Build frontend & jalankan produksi
 npm run build
 npm start
@@ -85,48 +124,58 @@ npm start
 
 Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linux/x86_64/*`).
 
-## Build Aplikasi Android (APK) via GitHub Actions
+## Build APK Android via GitHub Actions
 
-Proyek Android (`apk/`, Kotlin + Jetpack Compose) dibangun otomatis melalui workflow [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml):
+Proyek Android (`apk/`, Kotlin + Jetpack Compose, package `com.driver.ax1`) dibangun otomatis oleh [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml):
 
-1. Buka tab **Actions** → pilih **Android APK (AX1 DRIVER)** → **Run workflow**.
-2. Workflow akan otomatis:
-   - Mengunduh dan memverifikasi SHA-256 `mesa-advan-x1.zip` dari `ilfaraketik1/mesa-advan-x1` (`advan-x1-latest`).
-   - Mengunduh dan memverifikasi SHA-256 arsip serta 41 checksum library `advan-x1-payload-r54p1-packaged.zip` dari `ilfaraketik1/advan-x1-payload-r54` (`r54p1-latest`).
+1. Pastikan **Settings → Actions → General → Workflow permissions** pada repositori diset ke **Read and write permissions**.
+2. Workflow berjalan otomatis setiap `push` ke `main` (pada perubahan `apk/**`, manifest payload, atau workflow) maupun manual melalui **Actions → Android APK (AX1 DRIVER) → Run workflow**.
+3. Tahapan otomatis:
+   - Mengunduh & memverifikasi SHA-256 `mesa-advan-x1.zip` dari `ilfaraketik1/mesa-advan-x1` (`advan-x1-latest`).
+   - Mengunduh & memverifikasi SHA-256 arsip serta 41 checksum library `advan-x1-payload-r54p1-packaged.zip` dari `ilfaraketik1/advan-x1-payload-r54` (`r54p1-latest`).
    - Menyiapkan biner native `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`).
-   - Menjalankan `gradle --no-daemon assembleRelease` untuk **`com.driver.ax1`** (JDK 17, Android SDK 35, Gradle 8.9).
+   - Menjalankan `gradle --no-daemon assembleRelease` (JDK 17, Android SDK 35, Gradle 8.9) dengan aset r54p1 terpisah di `assets/r54/`.
    - Mengunggah artifact **`AX1-DRIVER-APK`** (`AX1-DRIVER.apk` + `SHA256SUMS.txt`).
-3. Setiap push ke `main` maupun manual dispatch otomatis mempublikasikan APK ke **GitHub Releases** (tag default **`latest`**) agar siapa pun dapat mengunduh langsung tanpa login GitHub:
-   - `https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/AX1-DRIVER.apk`
-4. Untuk release signing, workflow otomatis membaca secret **`SIGNING_KEY`** (Base64 keystore) bersama **`KEY_STORE_PASSWORD`**, **`KEY_ALIAS`** (opsional jika hanya 1 private key entry), dan **`KEY_PASSWORD`** (opsional jika sama dengan store password). Jika `SIGNING_KEY` belum diset (mis. di pull request), build memakai debug keystore sebagai fallback.
+   - Mempublikasikan otomatis ke **GitHub Releases** (tag default **`latest`**) agar siapa pun dapat mengunduh tanpa login GitHub.
+4. Untuk release signing, workflow otomatis membaca secret **`SIGNING_KEY`** (Base64 keystore) bersama **`KEY_STORE_PASSWORD`**, **`KEY_ALIAS`** (opsional), dan **`KEY_PASSWORD`** (opsional). Jika `SIGNING_KEY` belum diset, build menggunakan debug keystore sebagai fallback.
 
-> **Catatan APK:** Versi Android hanya mendukung input **`vendor.img` EROFS raw** (tanpa `simg2img`/`debugfs` arm64). Jika file Anda masih sparse, konversi dulu ke raw di PC atau gunakan versi web ini.
+Parameter opsional saat manual dispatch: `payload_tag` (default `advan-x1-latest`), `r54_payload_tag` (default `r54p1-latest`), `release_tag` (default `latest`), dan `prerelease` (`false`).
 
 ## Endpoint API
 
 | Method | Endpoint | Fungsi |
 |---|---|---|
-| `GET` | `/api/status` | Informasi manifest Advan X1, daftar file payload, checksum SHA-256, dan status toolchain. |
-| `POST` | `/api/payload/sync` | Unduh ulang `mesa-advan-x1.zip` dari rilis `advan-x1-latest`, verifikasi SHA-256, dan ekstrak ke `payload/vendor/`. |
-| `POST` | `/api/patch` | Upload `vendor.img` (`multipart/form-data`) dan streaming progress/log (`application/x-ndjson`). |
-| `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch. |
+| `GET` | `/api/status` | Status manifest Mesa, daftar 5 library, checksum SHA-256, dan toolchain. |
+| `POST` | `/api/payload/sync` | Unduh ulang `mesa-advan-x1.zip` (`advan-x1-latest`), verifikasi SHA-256, ekstrak ke `payload/vendor/`. |
+| `POST` | `/api/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mesa, streaming log (`application/x-ndjson`). |
+| `GET` | `/api/r54/status` | Status manifest `r54p1`, daftar 41 library (filter `added`/`modified`), aturan `file_contexts.add`, dan toolchain. |
+| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r54p1-packaged.zip` (`r54p1-latest`), verifikasi SHA-256 arsip + 41 file, ekstrak ke `payload_r54/vendor/`. |
+| `POST` | `/api/r54/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mali `r54p1`, streaming log (`application/x-ndjson`). |
+| `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch (Mesa maupun `r54p1`). |
 
 ## Struktur Direktori
 
 ```text
 .
-├── bin/Linux/x86_64/        # Toolchain statis Linux x86_64 (erofs-utils & android-tools)
-├── payload/
-│   ├── payload_manifest.json
-│   ├── payload-metadata.json
-│   ├── SHA256SUMS.txt
-│   ├── system.prop
-│   └── vendor/lib64/        # 5 library Mesa Panfrost & PanVK (arm64-v8a)
+├── .github/workflows/
+│   └── android-apk.yml          # CI build APK AX1 DRIVER + publikasi GitHub Release
+├── apk/                         # Proyek Android Kotlin + Jetpack Compose (com.driver.ax1)
+│   └── app/src/main/java/com/driver/ax1/
+│       ├── MainActivity.kt      # UI dual-tab (Mesa Panfrost & Mali r54p1), scrollable
+│       └── core/
+│           ├── Patcher.kt       # Pipeline patch Mesa (assets/vendor/)
+│           └── R54Patcher.kt    # Pipeline patch Mali r54p1 (assets/r54/vendor/)
+├── bin/Linux/x86_64/            # Toolchain statis Linux x86_64 (erofs-utils & android-tools)
+├── payload/                     # Payload Mesa Panfrost & PanVK (5 lib64)
+├── payload_r54/                 # Payload Mali-G57 r54p1 (41 lib64 + manifest + file_contexts.add)
 ├── server/
-│   └── patcher.ts           # Pipeline unpack, overlay, SELinux labeling, build.prop, repack
-├── server.ts                # Server Express + Vite middleware
+│   ├── patcher.ts               # Pipeline patch Mesa & helper EROFS/ext4 bersama
+│   └── r54Patcher.ts            # Sync, verifikasi 41 SHA-256, dan pipeline patch r54p1
+├── server.ts                    # Server Express + Vite middleware
 └── src/
-    ├── App.tsx              # Antarmuka web Advan X1 Patcher
+    ├── App.tsx                  # Shell AX1 DRIVER, navigasi tab (#mesa / #r54), halaman Mesa
+    ├── R54PatcherPage.tsx       # Halaman Mali r54p1 Patcher
+    ├── shared.ts                # Helper format & deteksi header vendor.img bersama
     ├── index.css
     └── main.tsx
 ```
@@ -134,7 +183,8 @@ Proyek Android (`apk/`, Kotlin + Jetpack Compose) dibangun otomatis melalui work
 ## Kredit & Lisensi
 
 - **Payload Mesa Panfrost & PanVK (Advan X1)**: [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1)
-- **Asal repository patcher**: [`ilfaraketik1/panfrost-advan-x1`](https://github.com/ilfaraketik1/panfrost-advan-x1) (berbasis MaliVK13Patcher)
+- **Payload Mali-G57 r54p1 (Advan X1)**: [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54)
+- **Repository AX1 DRIVER**: [`ilfaraketik1/panfrost-advan-x1`](https://github.com/ilfaraketik1/panfrost-advan-x1) (berbasis MaliVK13Patcher)
 - **`extract.erofs`, `mkfs.erofs`**: [`sekaiacg/erofs-utils`](https://github.com/sekaiacg/erofs-utils) (GPL-2.0)
 - **`simg2img`, `img2simg`, `mke2fs`, `e2fsdroid`**: [`nmeum/android-tools`](https://github.com/nmeum/android-tools) & e2fsprogs (GPL-2.0 / Apache-2.0)
 - **Biner toolchain**: [`ColdWindScholar/MIO-KITCHEN-SOURCE`](https://github.com/ColdWindScholar/MIO-KITCHEN-SOURCE) (AGPL-3.0)
