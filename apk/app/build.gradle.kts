@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "io.github.ilfaraketik1.advanx1mesapatcher"
+    namespace = "com.x1.mesa"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "io.github.ilfaraketik1.advanx1mesapatcher"
+        applicationId = "com.x1.mesa"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

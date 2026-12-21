@@ -1,9 +1,14 @@
-package io.github.ilfaraketik1.advanx1mesapatcher
+package com.x1.mesa
 
+import android.content.ActivityNotFoundException
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +17,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,11 +86,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import io.github.ilfaraketik1.advanx1mesapatcher.core.PatchResult
-import io.github.ilfaraketik1.advanx1mesapatcher.core.Patcher
+import com.x1.mesa.core.PatchResult
+import com.x1.mesa.core.Patcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private val DarkPalette = darkColorScheme(
     primary = Color(0xFFFFFFFF),
@@ -115,6 +122,7 @@ private val LightPalette = lightColorScheme(
 )
 
 private val EROFS_COMPRESSORS = listOf("lz4", "lz4hc", "lzma", "deflate", "zstd")
+private const val DEFAULT_OUTPUT_FILENAME = "vendor_advan_x1_mesa.img"
 private const val PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
 private const val PATCHER_REPO_URL = "https://github.com/ilfaraketik1/panfrost-advan-x1"
 
@@ -173,29 +181,72 @@ private fun PatcherScreen(
     val pickInputLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
-        try {
-            context.contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-        } catch (_: SecurityException) {
-        }
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val uri = data.data ?: return@rememberLauncherForActivityResult
+        tryPersistPermission(context, data, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         inputUri = uri
         inputName = displayName(context, uri)
+        logLines.add("Input dipilih: $inputName")
     }
 
     val pickOutputLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val uri = result.data?.data ?: return@rememberLauncherForActivityResult
-        try {
-            context.contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
-        } catch (_: SecurityException) {
-        }
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val uri = data.data ?: return@rememberLauncherForActivityResult
+        tryPersistPermission(context, data, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         outputUri = uri
         outputName = displayName(context, uri)
+        logLines.add("Output dipilih: $outputName")
+    }
+
+    fun openInputFilePicker() {
+        val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickInputLauncher.launch(openDoc)
+            return
+        } catch (_: ActivityNotFoundException) {
+            logLines.add("DocumentsUI tidak ditemukan, mencoba pemilih file alternatif...")
+        } catch (e: Exception) {
+            logLines.add("Gagal membuka ACTION_OPEN_DOCUMENT: ${e.message}")
+        }
+
+        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            pickInputLauncher.launch(Intent.createChooser(getContent, "Pilih vendor.img"))
+        } catch (e: Exception) {
+            logLines.add("ERROR: Tidak ada File Manager yang tersedia (${e.message}).")
+        }
+    }
+
+    fun openOutputFilePicker() {
+        val createDoc = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, DEFAULT_OUTPUT_FILENAME)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickOutputLauncher.launch(createDoc)
+        } catch (_: ActivityNotFoundException) {
+            outputUri = null
+            outputName = ""
+            logLines.add("DocumentsUI tidak tersedia — hasil akan otomatis disimpan ke folder Download.")
+        } catch (e: Exception) {
+            outputUri = null
+            outputName = ""
+            logLines.add("Gagal membuka Save As (${e.message}) — hasil otomatis ke folder Download.")
+        }
     }
 
     Column(
@@ -240,34 +291,18 @@ private fun PatcherScreen(
                 FileRow(
                     label = "Input vendor.img (stok Advan X1)",
                     value = inputName,
+                    placeholder = "Ketuk untuk memilih vendor.img",
                     buttonText = "Browse",
                     enabled = !busy,
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "*/*"
-                            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "*/*"))
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                        }
-                        pickInputLauncher.launch(intent)
-                    },
+                    onClick = { openInputFilePicker() },
                 )
                 FileRow(
                     label = "Output vendor.img",
                     value = outputName,
+                    placeholder = "Otomatis ke Download/$DEFAULT_OUTPUT_FILENAME",
                     buttonText = "Save as",
                     enabled = !busy,
-                    onClick = {
-                        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                            addCategory(Intent.CATEGORY_OPENABLE)
-                            type = "application/octet-stream"
-                            putExtra(Intent.EXTRA_TITLE, "vendor_advan_x1_mesa.img")
-                            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                        }
-                        pickOutputLauncher.launch(intent)
-                    },
+                    onClick = { openOutputFilePicker() },
                 )
 
                 Text(
@@ -398,10 +433,8 @@ private fun PatcherScreen(
         Button(
             onClick = {
                 val inUri = inputUri
-                val outUri = outputUri
-                if (inUri == null || outUri == null) {
-                    logLines.clear()
-                    logLines.add("Pilih file input dan lokasi output terlebih dahulu.")
+                if (inUri == null) {
+                    logLines.add("Pilih file input vendor.img terlebih dahulu.")
                     return@Button
                 }
                 val ts = utcInput.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
@@ -414,9 +447,23 @@ private fun PatcherScreen(
                 busy = true
                 logLines.clear()
                 activity.lifecycleScope.launch {
+                    val targetOutput = outputUri ?: withContext(Dispatchers.IO) {
+                        createDefaultDownloadOutput(context, DEFAULT_OUTPUT_FILENAME)
+                    }
+                    if (targetOutput == null) {
+                        busy = false
+                        logLines.add("FAILED: Tidak bisa membuat file output di folder Download.")
+                        return@launch
+                    }
+                    val savedLabel = if (outputUri != null) {
+                        outputName.ifBlank { DEFAULT_OUTPUT_FILENAME }
+                    } else {
+                        "Download/$DEFAULT_OUTPUT_FILENAME"
+                    }
+
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            Patcher(context).run(inUri, outUri, pack) { line ->
+                            Patcher(context).run(inUri, targetOutput, pack) { line ->
                                 logLines.add(line)
                             }
                         }
@@ -425,8 +472,9 @@ private fun PatcherScreen(
                     result.onSuccess { meta: PatchResult ->
                         logLines.add("")
                         logLines.add(
-                            "SELESAI — ${meta.outputSize} byte (${meta.overlaidCount} lib64, " +
-                                "${meta.seLinuxEntriesAdded} SELinux, mode ${meta.loaderMode})."
+                            "SELESAI — ${meta.outputSize} byte disimpan ke $savedLabel " +
+                                "(${meta.overlaidCount} lib64, ${meta.seLinuxEntriesAdded} SELinux, " +
+                                "mode ${meta.loaderMode})."
                         )
                         logLines.add(
                             "Flash via fastboot dengan bootloader unlocked dan vbmeta verity nonaktif."
@@ -437,7 +485,7 @@ private fun PatcherScreen(
                     }
                 }
             },
-            enabled = !busy && inputUri != null && outputUri != null,
+            enabled = !busy && inputUri != null,
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -495,6 +543,7 @@ private fun PatcherScreen(
 private fun FileRow(
     label: String,
     value: String,
+    placeholder: String,
     buttonText: String,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -507,19 +556,26 @@ private fun FileRow(
             color = MaterialTheme.colorScheme.onSurface,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = {},
-                readOnly = true,
-                singleLine = true,
-                placeholder = { Text("Belum dipilih") },
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-                modifier = Modifier.weight(1f),
-            )
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = {},
+                    readOnly = true,
+                    singleLine = true,
+                    placeholder = { Text(placeholder) },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable(enabled = enabled, onClick = onClick),
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = onClick,
@@ -688,6 +744,34 @@ private fun LogPanel(
                 }
             }
         }
+    }
+}
+
+private fun tryPersistPermission(context: Context, intent: Intent, uri: Uri, flag: Int) {
+    if ((intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+        try {
+            context.contentResolver.takePersistableUriPermission(uri, flag)
+        } catch (_: SecurityException) {
+        }
+    }
+}
+
+private fun createDefaultDownloadOutput(context: Context, filename: String): Uri? {
+    return try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, filename)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            }
+            context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        } else {
+            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+            dir.mkdirs()
+            Uri.fromFile(File(dir, filename))
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 

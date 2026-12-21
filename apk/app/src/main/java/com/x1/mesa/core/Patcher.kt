@@ -1,4 +1,4 @@
-package io.github.ilfaraketik1.advanx1mesapatcher.core
+package com.x1.mesa.core
 
 import android.content.Context
 import android.net.Uri
