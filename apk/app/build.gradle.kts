@@ -172,3 +172,13 @@ tasks.withType<MergeSourceSetFolders>().configureEach {
     dependsOn(prepareNativeBinaries)
     dependsOn(prepareR54PayloadAssets)
 }
+
+// Explicit dependency for lint and asset tasks so Gradle 8.9 does not fail on generated/assets.
+tasks.matching { task ->
+    task.name != "prepareR54PayloadAssets" && (
+        task.name.contains("Lint", ignoreCase = true) ||
+            task.name.endsWith("Assets")
+        )
+}.configureEach {
+    dependsOn(prepareR54PayloadAssets)
+}
