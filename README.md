@@ -7,7 +7,7 @@ Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack
 
 Tool ini membongkar `vendor.img`, menyisipkan library payload beserta entri `fs_config` dan label SELinux `u:object_r:same_process_hal_file:s0`, lalu melakukan repack kembali ke image baru. Tool ini **tidak** mem-flash otomatis ke perangkat — hasil patch di-flash manual melalui **fastboot** atau **recovery**.
 
-## Unduhan APK Publik
+## Unduhan APK
 
 Build terbaru **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`) dipublikasikan otomatis ke **GitHub Releases**:
 
