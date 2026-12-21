@@ -94,7 +94,7 @@ export function getLoaderModeProps(mode: LoaderMode): Array<[string, string]> {
   return [];
 }
 
-export function erofsCompressArg(pack: PackOptions): string {
+export function erofsCompressArg(pack: Pick<PackOptions, "erofsCompression" | "erofsLevel">): string {
   if (pack.erofsLevel === null) {
     return pack.erofsCompression;
   }
@@ -107,11 +107,11 @@ export async function loadManifest(repoRoot: string = REPO_ROOT): Promise<Manife
   return JSON.parse(raw) as Manifest;
 }
 
-function getLinuxBinDir(repoRoot: string = REPO_ROOT): string {
+export function getLinuxBinDir(repoRoot: string = REPO_ROOT): string {
   return path.join(repoRoot, "bin", "Linux", "x86_64");
 }
 
-async function resolveBin(name: string, repoRoot: string = REPO_ROOT): Promise<string> {
+export async function resolveBin(name: string, repoRoot: string = REPO_ROOT): Promise<string> {
   const candidate = path.join(getLinuxBinDir(repoRoot), name);
   if (!fs.existsSync(candidate)) {
     throw new PatchError(`Required tool not found: ${candidate}`);
@@ -124,7 +124,7 @@ async function resolveBin(name: string, repoRoot: string = REPO_ROOT): Promise<s
   return candidate;
 }
 
-function findDebugfs(): string | null {
+export function findDebugfs(): string | null {
   const searchPaths = [
     ...(process.env.PATH ? process.env.PATH.split(path.delimiter) : []),
     "/usr/sbin",
@@ -144,7 +144,7 @@ function findDebugfs(): string | null {
   return null;
 }
 
-function runCmd(cmd: string, args: string[], log: LogFn, cwd?: string): Promise<void> {
+export function runCmd(cmd: string, args: string[], log: LogFn, cwd?: string): Promise<void> {
   log(`$ ${cmd} ${args.join(" ")}`);
   return new Promise((resolve, reject) => {
     const proc = spawn(cmd, args, {
@@ -224,7 +224,7 @@ export function parseProp(text: string): Array<[string, string]> {
   return out;
 }
 
-async function mergeBuildProp(
+export async function mergeBuildProp(
   buildPropPath: string,
   propsToSet: Array<[string, string]>,
   log: LogFn,
@@ -311,7 +311,7 @@ async function overlayFiles(
   return { copied, missing };
 }
 
-async function normalizeVendorLayout(
+export async function normalizeVendorLayout(
   unpackDir: string,
   sourceBasename: string,
   log: LogFn,
@@ -377,7 +377,7 @@ async function normalizeVendorLayout(
   return { vendorRoot: canonicalRoot, fsConfig, fileContexts };
 }
 
-async function ensureFsConfigEntries(
+export async function ensureFsConfigEntries(
   fsConfigPath: string,
   overlaidRelpaths: string[],
   log: LogFn,
@@ -425,7 +425,7 @@ function escapeFileContextRegex(rawPath: string): string {
   return rawPath.replace(/[.+*?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function ensureFileContextsEntries(
+export async function ensureFileContextsEntries(
   fileContextsPath: string,
   overlaidRelpaths: string[],
   selinuxContext: string,
@@ -482,7 +482,7 @@ async function ensureFileContextsEntries(
   return additions.length;
 }
 
-async function getDirSize(dir: string): Promise<number> {
+export async function getDirSize(dir: string): Promise<number> {
   let total = 0;
   const entries = await fsp.readdir(dir, { withFileTypes: true });
   for (const entry of entries) {

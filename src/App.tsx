@@ -10,9 +10,17 @@ import {
   Check,
   Minus,
 } from "lucide-react";
+import R54PatcherPage from "./R54PatcherPage.tsx";
+import {
+  EROFS_COMPRESSORS,
+  type ErofsCompressor,
+  type HeaderDetection,
+  detectImageHeader,
+  formatBytes,
+  suggestOutputName as buildOutputName,
+} from "./shared.ts";
 
-const EROFS_COMPRESSORS = ["lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
-type ErofsCompressor = (typeof EROFS_COMPRESSORS)[number];
+type ActivePage = "mesa" | "r54";
 
 type LoaderMode = "side_by_side" | "panvk" | "full_mesa";
 
@@ -89,50 +97,19 @@ interface PatchDoneResult {
   seLinuxEntriesAdded: number;
 }
 
-interface HeaderDetection {
-  isSparse: boolean;
-  fs: "erofs" | "ext4" | "unknown";
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-async function detectImageHeader(file: File): Promise<HeaderDetection> {
-  const slice = file.slice(0, 4096);
-  const buf = new Uint8Array(await slice.arrayBuffer());
-  const isSparse =
-    buf.length >= 4 &&
-    buf[0] === 0x3a &&
-    buf[1] === 0xff &&
-    buf[2] === 0x26 &&
-    buf[3] === 0xed;
-  if (isSparse) return { isSparse: true, fs: "unknown" };
-  if (
-    buf.length >= 1028 &&
-    buf[1024] === 0xe2 &&
-    buf[1025] === 0xe1 &&
-    buf[1026] === 0xf5 &&
-    buf[1027] === 0xe0
-  ) {
-    return { isSparse: false, fs: "erofs" };
-  }
-  if (buf.length >= 1082 && buf[1080] === 0x53 && buf[1081] === 0xef) {
-    return { isSparse: false, fs: "ext4" };
-  }
-  return { isSparse: false, fs: "unknown" };
-}
-
 function suggestOutputName(inputName: string): string {
-  const dotIdx = inputName.lastIndexOf(".");
-  if (dotIdx <= 0) return `${inputName}_advan_x1_mesa.img`;
-  return `${inputName.slice(0, dotIdx)}_advan_x1_mesa${inputName.slice(dotIdx)}`;
+  return buildOutputName(inputName, "advan_x1_mesa");
+}
+
+function getInitialPage(): ActivePage {
+  if (typeof window !== "undefined" && window.location.hash === "#r54") {
+    return "r54";
+  }
+  return "mesa";
 }
 
 export default function App() {
+  const [activePage, setActivePage] = useState<ActivePage>(getInitialPage);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [inputFile, setInputFile] = useState<File | null>(null);
   const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
@@ -166,6 +143,19 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActivePage(window.location.hash === "#r54" ? "r54" : "mesa");
+    };
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  const switchPage = (page: ActivePage) => {
+    setActivePage(page);
+    window.history.replaceState(null, "", page === "r54" ? "#r54" : "#mesa");
+  };
 
   useEffect(() => {
     fetch("/api/status")
@@ -342,7 +332,9 @@ export default function App() {
         {/* Header */}
         <header className="flex items-center justify-between gap-3">
           <h1 className="text-[22px] font-bold tracking-tight leading-tight">
-            Advan X1 — Mesa Panfrost &amp; PanVK Patcher
+            {activePage === "mesa"
+              ? "Advan X1 — Mesa Panfrost & PanVK Patcher"
+              : "Advan X1 — Mali-G57 r54p1 Patcher"}
           </h1>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -363,6 +355,36 @@ export default function App() {
           </div>
         </header>
 
+        {/* Page Navigation */}
+        <nav
+          aria-label="Pilih patcher"
+          className="grid grid-cols-2 gap-1 bg-panel border border-border rounded-lg p-1"
+        >
+          <button
+            type="button"
+            onClick={() => switchPage("mesa")}
+            className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              activePage === "mesa"
+                ? "bg-accent text-accent-fg font-semibold"
+                : "text-muted hover:text-fg hover:bg-entry-bg"
+            }`}
+          >
+            Mesa Panfrost &amp; PanVK
+          </button>
+          <button
+            type="button"
+            onClick={() => switchPage("r54")}
+            className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              activePage === "r54"
+                ? "bg-accent text-accent-fg font-semibold"
+                : "text-muted hover:text-fg hover:bg-entry-bg"
+            }`}
+          >
+            Mali r54p1 Patcher
+          </button>
+        </nav>
+
+        <div className={activePage === "mesa" ? "contents" : "hidden"}>
         <p className="text-sm text-muted leading-relaxed -mt-1.5">
           Patch <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> stok{" "}
           <strong className="text-fg font-medium">Advan X1</strong> (MT6789H / Mali-G57 MC2 r0p1{" "}
@@ -713,17 +735,33 @@ export default function App() {
             </pre>
           )}
         </section>
+        </div>
+
+        <div className={activePage === "r54" ? "contents" : "hidden"}>
+          <R54PatcherPage />
+        </div>
 
         {/* Footer credits row */}
         <footer className="flex items-center justify-between text-xs text-muted pt-1">
-          <a
-            href="https://github.com/ilfaraketik1/mesa-advan-x1"
-            target="_blank"
-            rel="noreferrer"
-            className="hover:text-fg transition-colors"
-          >
-            Payload: ilfaraketik1/mesa-advan-x1
-          </a>
+          {activePage === "mesa" ? (
+            <a
+              href="https://github.com/ilfaraketik1/mesa-advan-x1"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-fg transition-colors"
+            >
+              Payload: ilfaraketik1/mesa-advan-x1
+            </a>
+          ) : (
+            <a
+              href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-fg transition-colors"
+            >
+              Payload: ilfaraketik1/advan-x1-payload-r54
+            </a>
+          )}
           <a
             href="https://github.com/ilfaraketik1/panfrost-advan-x1"
             target="_blank"

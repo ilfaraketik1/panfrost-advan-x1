@@ -15,6 +15,12 @@ import {
   syncAdvanX1Payload,
   type PackOptions,
 } from "./server/patcher.ts";
+import {
+  type R54PackOptions,
+  getR54PayloadStatus,
+  patchR54Image,
+  syncR54Payload,
+} from "./server/r54Patcher.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
@@ -89,6 +95,24 @@ app.get("/api/status", async (_req, res) => {
 app.post("/api/payload/sync", async (_req, res) => {
   try {
     const status = await syncAdvanX1Payload();
+    res.json(status);
+  } catch (err) {
+    res.status(502).json({ error: (err as Error).message });
+  }
+});
+
+app.get("/api/r54/status", async (_req, res) => {
+  try {
+    const status = await getR54PayloadStatus();
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: (err as Error).message });
+  }
+});
+
+app.post("/api/r54/payload/sync", async (_req, res) => {
+  try {
+    const status = await syncR54Payload();
     res.json(status);
   } catch (err) {
     res.status(502).json({ error: (err as Error).message });
@@ -205,6 +229,127 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
     sendEvent({
       type: "error",
       message: (err as Error).message || "Patch failed.",
+    });
+  } finally {
+    await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+});
+
+app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
+  const uploadedFile = req.file;
+  if (!uploadedFile) {
+    res.status(400).json({ error: "No input vendor.img file uploaded." });
+    return;
+  }
+
+  const compressionRaw = String(req.body?.compression ?? "lz4hc").trim();
+  if (!EROFS_COMPRESSORS.includes(compressionRaw as ErofsCompressor)) {
+    await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
+    res.status(400).json({ error: `Invalid EROFS compressor: ${compressionRaw}` });
+    return;
+  }
+
+  const levelRaw = Number(req.body?.level ?? 9);
+  if (!Number.isInteger(levelRaw) || levelRaw < 0 || levelRaw > 9) {
+    await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
+    res.status(400).json({ error: "Compression level must be an integer between 0 and 9." });
+    return;
+  }
+
+  const utcRaw = String(req.body?.timestamp ?? "").trim();
+  let timestamp: number | null = null;
+  if (utcRaw.length > 0) {
+    if (!/^\d+$/.test(utcRaw)) {
+      await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
+      res.status(400).json({ error: "UTC timestamp must be a Unix integer (or blank)." });
+      return;
+    }
+    timestamp = Number(utcRaw);
+  }
+
+  const parseBool = (val: unknown, fallback: boolean): boolean => {
+    if (val === undefined || val === null || val === "") return fallback;
+    const s = String(val).toLowerCase();
+    return s === "true" || s === "1" || s === "on";
+  };
+
+  const inputName = sanitizeFilename(uploadedFile.originalname, "vendor.img");
+  const requestedOut = String(req.body?.outputName ?? "").trim();
+  const parsedIn = path.parse(inputName);
+  const defaultOut = `${parsedIn.name}_advan_x1_r54p1${parsedIn.ext || ".img"}`;
+  const outputName = sanitizeFilename(requestedOut || defaultOut, defaultOut);
+
+  const jobId = crypto.randomUUID();
+  const jobDir = path.join(JOBS_ROOT, jobId);
+  await fsp.mkdir(jobDir, { recursive: true });
+  const outputPath = path.join(jobDir, outputName);
+
+  const pack: R54PackOptions = {
+    erofsCompression: compressionRaw as ErofsCompressor,
+    erofsLevel: levelRaw === 0 ? null : levelRaw,
+    timestamp,
+    removeLibladder: parseBool(req.body?.removeLibladder, true),
+    applySelinuxRules: parseBool(req.body?.applySelinuxRules, true),
+    enforceStockMaliProps: parseBool(req.body?.enforceStockMaliProps, false),
+    verifyChecksums: parseBool(req.body?.verifyChecksums, true),
+  };
+
+  res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("X-Accel-Buffering", "no");
+
+  const sendEvent = (payload: Record<string, unknown>) => {
+    if (!res.writableEnded) {
+      res.write(JSON.stringify(payload) + "\n");
+    }
+  };
+
+  try {
+    const result = await patchR54Image({
+      inputPath: uploadedFile.path,
+      inputName,
+      outputPath,
+      outputName,
+      pack,
+      log: (line) => sendEvent({ type: "log", line }),
+      onProgress: (percent, stage) => sendEvent({ type: "progress", percent, stage }),
+    });
+
+    completedJobs.set(jobId, {
+      id: jobId,
+      outputPath: result.outputPath,
+      outputName: result.outputName,
+      outputSize: result.outputSize,
+      createdAt: Date.now(),
+    });
+
+    sendEvent({
+      type: "done",
+      jobId,
+      result: {
+        inputName: result.inputName,
+        outputName: result.outputName,
+        inputFormat: result.inputFormat,
+        inputWasSparse: result.inputWasSparse,
+        inputSize: result.inputSize,
+        outputSize: result.outputSize,
+        targetRevision: result.targetRevision,
+        overlaidCount: result.overlaidCount,
+        missingCount: result.missingCount,
+        verifiedCount: result.verifiedCount,
+        removedDeprecated: result.removedDeprecated,
+        seLinuxRulesAdded: result.seLinuxRulesAdded,
+        propsMerged: result.propsMerged,
+      },
+    });
+  } catch (err) {
+    await fsp.rm(jobDir, { recursive: true, force: true });
+    sendEvent({
+      type: "error",
+      message: (err as Error).message || "R54 patch failed.",
     });
   } finally {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });

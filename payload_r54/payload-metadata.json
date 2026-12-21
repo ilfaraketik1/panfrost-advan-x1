@@ -1,0 +1,29 @@
+{
+  "device": "Advan X1",
+  "soc": "MediaTek MT6789 (Helio G99/G100)",
+  "gpu": "Mali-G57 2 cores r0p1 0x9093",
+  "kernel": "5.10.276-g27693986",
+  "kbase_ddk": "r32p1-01eac0 (UK 11.38)",
+  "target_revision": "r54p1",
+  "baseline_revision": "r38p1",
+  "abi": ["arm64-v8a"],
+  "library_count_r54p1": 41,
+  "library_count_r38p1": 37,
+  "manifest_delta": {
+    "added": 5,
+    "modified": 2,
+    "removed": 1,
+    "unchanged": 34
+  },
+  "selinux": {
+    "plat_sepolicy_vers": "202504",
+    "genfs_labels_version": "202504",
+    "context_label": "u:object_r:same_process_hal_file:s0",
+    "added_rules": 3,
+    "archive_r38": "advan-x1-selinuxr38.zip",
+    "archive_r54": "advan-x1-selinuxr54.zip"
+  },
+  "vendor_mount": "erofs read-only (systemless overlay required)",
+  "manifest_r54p1": "advan-x1-manifest-r54p1.txt",
+  "manifest_r38p1": "advan-x1-manifest-r38p1.txt"
+}

@@ -1,0 +1,6 @@
+# Mali r54p1 companions new to this vendor -- same_process_hal_file, because the GPU user-mode
+# stack is dlopen'd INTO app and surfaceflinger processes. (graphics.common-V6-ndk is already
+# covered by the common-V[0-9]+-ndk entry above.)
+/vendor/lib(64)?/libmtk_mali_user\.so                          u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/libr54shim\.so                                u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/vendor\.mediatek\.hardware\.graphics-V1-ndk\.so u:object_r:same_process_hal_file:s0
