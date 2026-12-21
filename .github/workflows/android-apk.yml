@@ -28,9 +28,9 @@ on:
         default: "r54p1-latest"
         type: string
       release_tag:
-        description: "Opsional: tag GitHub Release untuk mempublikasikan APK (kosong = artifact saja)"
+        description: "Tag GitHub Release untuk unduhan publik (default: latest)"
         required: false
-        default: ""
+        default: "latest"
         type: string
       prerelease:
         description: "Tandai release sebagai pre-release"
@@ -250,20 +250,39 @@ jobs:
             out/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Publish GitHub Release (optional)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+      - name: Publish public GitHub Release
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.release_tag }}
-          name: "AX1 DRIVER APK (${{ inputs.release_tag }})"
+          tag_name: ${{ inputs.release_tag || 'latest' }}
+          name: "AX1 DRIVER APK (${{ inputs.release_tag || 'latest' }})"
           prerelease: ${{ inputs.prerelease == true }}
+          make_latest: ${{ inputs.prerelease != true && 'true' || 'false' }}
           files: |
             out/AX1-DRIVER.apk
             out/SHA256SUMS.txt
           body: |
             APK **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`).
 
+            Unduhan langsung (tanpa login GitHub):
+            - **AX1-DRIVER.apk**: https://github.com/${{ github.repository }}/releases/download/${{ inputs.release_tag || 'latest' }}/AX1-DRIVER.apk
+            - **SHA256SUMS.txt**: https://github.com/${{ github.repository }}/releases/download/${{ inputs.release_tag || 'latest' }}/SHA256SUMS.txt
+
+            Detail build:
             - **Halaman 1 — Mesa Panfrost & PanVK**: `ilfaraketik1/mesa-advan-x1` (`${{ inputs.payload_tag || 'advan-x1-latest' }}`)
             - **Halaman 2 — Mali-G57 r54p1**: `ilfaraketik1/advan-x1-payload-r54` (`${{ inputs.r54_payload_tag || 'r54p1-latest' }}`)
             - **Target**: Advan X1 (`MT6789H / Mali-G57 MC2 r0p1 0x9093`, EROFS raw)
             - **SELinux**: `u:object_r:same_process_hal_file:s0`
+
+      - name: Write public download link to summary
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || 'latest' }}
+        run: |
+          {
+            echo "### Link Unduhan Publik (Tanpa Login GitHub)"
+            echo ""
+            echo "- **APK**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/AX1-DRIVER.apk"
+            echo "- **SHA-256**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/SHA256SUMS.txt"
+            echo "- **Halaman Release**: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+          } >> "${GITHUB_STEP_SUMMARY}"

@@ -96,7 +96,8 @@ Proyek Android (`apk/`, Kotlin + Jetpack Compose) dibangun otomatis melalui work
    - Menyiapkan biner native `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`).
    - Menjalankan `gradle --no-daemon assembleRelease` untuk **`com.driver.ax1`** (JDK 17, Android SDK 35, Gradle 8.9).
    - Mengunggah artifact **`AX1-DRIVER-APK`** (`AX1-DRIVER.apk` + `SHA256SUMS.txt`).
-3. Jika parameter **`release_tag`** diisi saat manual dispatch, APK akan langsung dipublikasikan sebagai GitHub Release.
+3. Setiap push ke `main` maupun manual dispatch otomatis mempublikasikan APK ke **GitHub Releases** (tag default **`latest`**) agar siapa pun dapat mengunduh langsung tanpa login GitHub:
+   - `https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/AX1-DRIVER.apk`
 4. Untuk release signing, workflow otomatis membaca secret **`SIGNING_KEY`** (Base64 keystore) bersama **`KEY_STORE_PASSWORD`**, **`KEY_ALIAS`** (opsional jika hanya 1 private key entry), dan **`KEY_PASSWORD`** (opsional jika sama dengan store password). Jika `SIGNING_KEY` belum diset (mis. di pull request), build memakai debug keystore sebagai fallback.
 
 > **Catatan APK:** Versi Android hanya mendukung input **`vendor.img` EROFS raw** (tanpa `simg2img`/`debugfs` arm64). Jika file Anda masih sparse, konversi dulu ke raw di PC atau gunakan versi web ini.
