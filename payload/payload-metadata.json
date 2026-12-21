@@ -1,0 +1,15 @@
+{
+  "device": "Advan X1",
+  "soc": "MediaTek MT6789H (Helio G100)",
+  "gpu": "Mali-G57 2 cores r0p1 0x9093",
+  "kbase_ddk": "r32p1-01eac0 (UK version 11.38)",
+  "android_api": 36,
+  "vendor_api": 31,
+  "abi": ["arm64-v8a"],
+  "mapper": "HIDL Mapper 4.0",
+  "selinux_context": "u:object_r:same_process_hal_file:s0",
+  "vendor_mount": "erofs read-only (systemless overlay required)",
+  "tag": "advan-x1-latest",
+  "source_run_id": "50741918138",
+  "repository": "ilfaraketik1/mesa-advan-x1"
+}

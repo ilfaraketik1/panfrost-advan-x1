@@ -1,0 +1,5 @@
+{
+  "name": "MaliVK13Patcher",
+  "description": "Patch vendor.img Advan X1 (MT6789H / Mali-G57 MC2 r0p1) dengan payload Mesa Panfrost & PanVK ARM64 dari ilfaraketik1/mesa-advan-x1.",
+  "requestFramePermissions": []
+}

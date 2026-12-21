@@ -1,0 +1,818 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Download,
+  RefreshCw,
+  Settings,
+  X,
+  AlertTriangle,
+  Check,
+  Minus,
+} from "lucide-react";
+
+const EROFS_COMPRESSORS = ["lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
+type ErofsCompressor = (typeof EROFS_COMPRESSORS)[number];
+
+type LoaderMode = "side_by_side" | "panvk" | "full_mesa";
+
+const LOADER_MODE_OPTIONS: Array<{
+  id: LoaderMode;
+  label: string;
+  desc: string;
+}> = [
+  {
+    id: "side_by_side",
+    label: "Side-by-side (Aman)",
+    desc: "Salin 5 library Mesa arm64-v8a + label SELinux saja. ro.hardware.egl=meow dan ro.hardware.vulkan=mali stok tetap dipertahankan.",
+  },
+  {
+    id: "panvk",
+    label: "Aktifkan PanVK (Vulkan)",
+    desc: "Set ro.hardware.vulkan=panvk dan ro.hwui.use_vulkan=true di vendor/build.prop. GLES stok tetap meow.",
+  },
+  {
+    id: "full_mesa",
+    label: "Panfrost + PanVK (Full Mesa)",
+    desc: "Set ro.hardware.egl=mesa, ro.hardware.vulkan=panvk, dan ro.opengles.version=196610 di vendor/build.prop.",
+  },
+];
+
+interface PayloadFile {
+  path: string;
+  present: boolean;
+  size: number;
+}
+
+interface PayloadStatus {
+  manifest: {
+    name: string;
+    version: string;
+    sourceModule: string;
+    sourceRepo: string;
+    releaseTag: string;
+    selinuxContext: string;
+    compatible: Record<string, unknown>;
+  };
+  metadata: {
+    device?: string;
+    soc?: string;
+    gpu?: string;
+    kbase_ddk?: string;
+    android_api?: number;
+    vendor_api?: number;
+    mapper?: string;
+    source_run_id?: string;
+    tag?: string;
+  } | null;
+  sha256: string | null;
+  files: PayloadFile[];
+  presentCount: number;
+  totalCount: number;
+  props: Array<{ key: string; value: string }>;
+  tools: Array<{ name: string; present: boolean }>;
+}
+
+interface PatchDoneResult {
+  inputName: string;
+  outputName: string;
+  inputFormat: "erofs" | "ext4";
+  inputWasSparse: boolean;
+  inputSize: number;
+  outputSize: number;
+  patchName: string;
+  patchVersion: string;
+  loaderMode: LoaderMode;
+  overlaidCount: number;
+  missingCount: number;
+  propsMerged: number;
+  seLinuxEntriesAdded: number;
+}
+
+interface HeaderDetection {
+  isSparse: boolean;
+  fs: "erofs" | "ext4" | "unknown";
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+async function detectImageHeader(file: File): Promise<HeaderDetection> {
+  const slice = file.slice(0, 4096);
+  const buf = new Uint8Array(await slice.arrayBuffer());
+  const isSparse =
+    buf.length >= 4 &&
+    buf[0] === 0x3a &&
+    buf[1] === 0xff &&
+    buf[2] === 0x26 &&
+    buf[3] === 0xed;
+  if (isSparse) return { isSparse: true, fs: "unknown" };
+  if (
+    buf.length >= 1028 &&
+    buf[1024] === 0xe2 &&
+    buf[1025] === 0xe1 &&
+    buf[1026] === 0xf5 &&
+    buf[1027] === 0xe0
+  ) {
+    return { isSparse: false, fs: "erofs" };
+  }
+  if (buf.length >= 1082 && buf[1080] === 0x53 && buf[1081] === 0xef) {
+    return { isSparse: false, fs: "ext4" };
+  }
+  return { isSparse: false, fs: "unknown" };
+}
+
+function suggestOutputName(inputName: string): string {
+  const dotIdx = inputName.lastIndexOf(".");
+  if (dotIdx <= 0) return `${inputName}_advan_x1_mesa.img`;
+  return `${inputName.slice(0, dotIdx)}_advan_x1_mesa${inputName.slice(dotIdx)}`;
+}
+
+export default function App() {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [inputFile, setInputFile] = useState<File | null>(null);
+  const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
+  const [outputName, setOutputName] = useState("");
+  const [loaderMode, setLoaderMode] = useState<LoaderMode>("side_by_side");
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [payloadOpen, setPayloadOpen] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [compression, setCompression] = useState<ErofsCompressor>("lz4hc");
+  const [level, setLevel] = useState(9);
+  const [utcTimestamp, setUtcTimestamp] = useState("");
+
+  const [busy, setBusy] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [stageLabel, setStageLabel] = useState("");
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [doneState, setDoneState] = useState<{
+    jobId: string;
+    result: PatchDoneResult;
+  } | null>(null);
+
+  const [status, setStatus] = useState<PayloadStatus | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const logEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
+    fetch("/api/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PayloadStatus | null) => {
+        if (data) setStatus(data);
+      })
+      .catch(() => {
+        // leave null
+      });
+  }, []);
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: "instant" });
+  }, [logLines]);
+
+  const handleSelectFile = async (file: File | undefined) => {
+    if (!file) return;
+    setInputFile(file);
+    setDoneState(null);
+    setErrorMsg(null);
+    setOutputName(suggestOutputName(file.name));
+    try {
+      const info = await detectImageHeader(file);
+      setHeaderInfo(info);
+    } catch {
+      setHeaderInfo(null);
+    }
+  };
+
+  const handleSyncPayload = async () => {
+    if (syncing || busy) return;
+    setSyncing(true);
+    setSyncMsg(null);
+    setErrorMsg(null);
+    try {
+      const res = await fetch("/api/payload/sync", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || `HTTP ${res.status}`);
+      }
+      setStatus(data as PayloadStatus);
+      setSyncMsg("Payload berhasil disinkronkan & SHA-256 terverifikasi.");
+    } catch (err) {
+      setErrorMsg(`Gagal sinkronisasi payload: ${(err as Error).message}`);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const appendLog = (line: string) => {
+    setLogLines((prev) => [...prev, line]);
+  };
+
+  const runPatch = async () => {
+    if (busy) return;
+    if (!inputFile) {
+      setErrorMsg("Pilih file vendor.img stok Advan X1 terlebih dahulu.");
+      return;
+    }
+    const cleanOut = outputName.trim() || suggestOutputName(inputFile.name);
+    if (cleanOut === inputFile.name) {
+      setErrorMsg("Nama file input dan output harus berbeda.");
+      return;
+    }
+    const utcTrim = utcTimestamp.trim();
+    if (utcTrim && !/^\d+$/.test(utcTrim)) {
+      setErrorMsg("UTC timestamp harus berupa bilangan bulat Unix (atau kosong).");
+      return;
+    }
+
+    setBusy(true);
+    setErrorMsg(null);
+    setSyncMsg(null);
+    setDoneState(null);
+    setProgress(4);
+    setStageLabel("Mengunggah vendor.img...");
+    setLogLines([`Mengunggah ${inputFile.name} (${formatBytes(inputFile.size)})...`]);
+
+    const form = new FormData();
+    form.append("image", inputFile);
+    form.append("outputName", cleanOut);
+    form.append("loaderMode", loaderMode);
+    form.append("compression", compression);
+    form.append("level", String(level));
+    if (utcTrim) {
+      form.append("timestamp", utcTrim);
+    }
+
+    try {
+      const response = await fetch("/api/patch", {
+        method: "POST",
+        body: form,
+      });
+
+      if (!response.ok) {
+        let message = `Server error (${response.status})`;
+        try {
+          const errJson = (await response.json()) as { error?: string };
+          if (errJson.error) message = errJson.error;
+        } catch {
+          // keep default message
+        }
+        throw new Error(message);
+      }
+
+      if (!response.body) {
+        throw new Error("Streaming response tidak tersedia.");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const raw of lines) {
+          const trimmed = raw.trim();
+          if (!trimmed) continue;
+          let evt: Record<string, unknown>;
+          try {
+            evt = JSON.parse(trimmed) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+          if (evt.type === "log" && typeof evt.line === "string") {
+            appendLog(evt.line);
+          } else if (evt.type === "progress") {
+            if (typeof evt.percent === "number") setProgress(evt.percent);
+            if (typeof evt.stage === "string") setStageLabel(evt.stage);
+          } else if (evt.type === "error") {
+            const msg = typeof evt.message === "string" ? evt.message : "Patch gagal.";
+            setErrorMsg(msg);
+            appendLog("");
+            appendLog(`FAILED: ${msg}`);
+          } else if (evt.type === "done") {
+            const jobId = String(evt.jobId);
+            const result = evt.result as PatchDoneResult;
+            setDoneState({ jobId, result });
+            setProgress(100);
+            setStageLabel("Selesai");
+            appendLog("");
+            appendLog(
+              `SELESAI — ${result.outputSize.toLocaleString()} byte ditulis ke ${result.outputName}.`,
+            );
+            appendLog(
+              "Flash via fastboot dengan bootloader terbuka dan vbmeta verity nonaktif. Simpan backup vendor.img stok!",
+            );
+          }
+        }
+      }
+    } catch (err) {
+      const msg = (err as Error).message || "Permintaan patch gagal.";
+      setErrorMsg(msg);
+      appendLog("");
+      appendLog(`FAILED: ${msg}`);
+      setProgress(0);
+      setStageLabel("");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const activeMode = LOADER_MODE_OPTIONS.find((m) => m.id === loaderMode)!;
+
+  return (
+    <div className="min-h-screen bg-bg text-fg flex flex-col">
+      <div className="mx-auto w-full max-w-[840px] flex-1 flex flex-col px-5 py-5 gap-3.5">
+        {/* Header */}
+        <header className="flex items-center justify-between gap-3">
+          <h1 className="text-[22px] font-bold tracking-tight leading-tight">
+            Advan X1 — Mesa Panfrost &amp; PanVK Patcher
+          </h1>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              className="px-2.5 py-1 text-sm rounded-md hover:bg-panel transition-colors cursor-pointer"
+            >
+              {theme === "dark" ? "Light" : "Dark"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Settings"
+              className="p-1.5 rounded-md hover:bg-panel transition-colors cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        <p className="text-sm text-muted leading-relaxed -mt-1.5">
+          Patch <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> stok{" "}
+          <strong className="text-fg font-medium">Advan X1</strong> (MT6789H / Mali-G57 MC2 r0p1{" "}
+          <code className="text-fg/90 font-mono text-[12px]">0x9093</code>,{" "}
+          <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan payload{" "}
+          <a
+            href="https://github.com/ilfaraketik1/mesa-advan-x1"
+            target="_blank"
+            rel="noreferrer"
+            className="text-fg underline underline-offset-2 hover:opacity-80"
+          >
+            ilfaraketik1/mesa-advan-x1
+          </a>{" "}
+          dan konteks SELinux{" "}
+          <code className="text-fg/90 font-mono text-[12px]">
+            u:object_r:same_process_hal_file:s0
+          </code>
+          .
+        </p>
+
+        {/* File pickers + loader mode panel */}
+        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3.5">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-sm font-semibold">Input vendor.img (stok Advan X1)</label>
+              {inputFile && headerInfo && (
+                <span className="text-xs font-mono text-muted">
+                  {formatBytes(inputFile.size)} ·{" "}
+                  {headerInfo.isSparse
+                    ? "sparse"
+                    : headerInfo.fs === "unknown"
+                      ? "raw / fs tidak dikenali"
+                      : `raw ${headerInfo.fs}`}
+                </span>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={inputFile ? inputFile.name : ""}
+                placeholder="Belum dipilih (EROFS / ext4, sparse / raw)"
+                onClick={() => !busy && fileInputRef.current?.click()}
+                className="flex-1 bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent cursor-pointer"
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".img,*/*"
+                className="hidden"
+                onChange={(e) => void handleSelectFile(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => fileInputRef.current?.click()}
+                className="bg-entry-bg hover:bg-border/60 disabled:opacity-50 text-fg border border-border rounded-md px-4 py-2 text-sm transition-colors cursor-pointer shrink-0"
+              >
+                Browse
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="output-name" className="text-sm font-semibold">
+              Output vendor.img
+            </label>
+            <input
+              id="output-name"
+              type="text"
+              disabled={busy}
+              value={outputName}
+              onChange={(e) => setOutputName(e.target.value)}
+              placeholder="vendor_advan_x1_mesa.img"
+              className="w-full bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent disabled:opacity-50"
+            />
+          </div>
+
+          <div className="flex flex-col gap-2 pt-1 border-t border-border">
+            <span className="text-sm font-semibold">Mode loader grafis (vendor/build.prop)</span>
+            <div className="flex flex-wrap gap-2">
+              {LOADER_MODE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setLoaderMode(opt.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs border transition-colors cursor-pointer disabled:opacity-50 ${
+                    loaderMode === opt.id
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-muted">{activeMode.desc}</p>
+          </div>
+        </section>
+
+        {/* Toggles row */}
+        <div className="flex items-center gap-4 flex-wrap -my-1">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="flex items-center gap-1 text-sm text-fg hover:text-muted disabled:opacity-50 py-1 cursor-pointer"
+          >
+            {advancedOpen ? (
+              <ChevronDown className="w-4 h-4" />
+            ) : (
+              <ChevronRight className="w-4 h-4" />
+            )}
+            Opsi repack lanjutan
+          </button>
+
+          {status && (
+            <button
+              type="button"
+              onClick={() => setPayloadOpen((v) => !v)}
+              className="flex items-center gap-1 text-sm text-muted hover:text-fg py-1 cursor-pointer"
+            >
+              {payloadOpen ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
+              Payload &amp; toolchain ({status.presentCount}/{status.totalCount} lib64)
+            </button>
+          )}
+        </div>
+
+        {/* Advanced pack options */}
+        {advancedOpen && (
+          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-[auto_auto_auto_auto_1fr] items-center gap-2.5 text-sm">
+              <label htmlFor="compress-algo" className="font-semibold">
+                Kompresi EROFS
+              </label>
+              <select
+                id="compress-algo"
+                disabled={busy}
+                value={compression}
+                onChange={(e) => setCompression(e.target.value as ErofsCompressor)}
+                className="bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-accent"
+              >
+                {EROFS_COMPRESSORS.map((algo) => (
+                  <option key={algo} value={algo}>
+                    {algo}
+                  </option>
+                ))}
+              </select>
+
+              <label htmlFor="compress-level" className="font-semibold sm:ml-4">
+                Level
+              </label>
+              <input
+                id="compress-level"
+                type="number"
+                min={0}
+                max={9}
+                disabled={busy}
+                value={level}
+                onChange={(e) => {
+                  const n = Math.max(0, Math.min(9, Number(e.target.value) || 0));
+                  setLevel(n);
+                }}
+                className="w-16 bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono text-center focus:outline-none focus:border-accent"
+              />
+              <span className="text-xs text-muted">(0 = default mkfs.erofs, 9 = maks)</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 text-sm">
+              <label htmlFor="utc-ts" className="font-semibold">
+                Fixed UTC timestamp
+              </label>
+              <input
+                id="utc-ts"
+                type="text"
+                inputMode="numeric"
+                disabled={busy}
+                value={utcTimestamp}
+                onChange={(e) => setUtcTimestamp(e.target.value.replace(/\D/g, ""))}
+                placeholder=""
+                className="w-36 bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-accent"
+              />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setUtcTimestamp(String(Math.floor(Date.now() / 1000)))}
+                className="bg-entry-bg hover:bg-border/60 text-fg border border-border rounded-md px-3 py-1.5 text-xs transition-colors cursor-pointer"
+              >
+                Now
+              </button>
+              <span className="text-xs text-muted">(kosong = ikuti timestamp asli image)</span>
+            </div>
+          </section>
+        )}
+
+        {/* Payload & toolchain manifest inspector */}
+        {payloadOpen && status && (
+          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <div>
+                  <span className="font-semibold text-fg">{status.manifest.name}</span>{" "}
+                  <span className="text-muted font-mono">({status.manifest.releaseTag})</span>
+                </div>
+                <div className="text-muted font-mono">
+                  {status.metadata?.soc ?? "MediaTek MT6789H (Helio G100)"} ·{" "}
+                  {status.metadata?.kbase_ddk ?? "r32p1-01eac0"} · Android{" "}
+                  {status.metadata?.android_api ?? 36} / Vendor API{" "}
+                  {status.metadata?.vendor_api ?? 31}
+                  {status.metadata?.source_run_id ? ` · run #${status.metadata.source_run_id}` : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={syncing || busy}
+                onClick={() => void handleSyncPayload()}
+                className="inline-flex items-center gap-1.5 bg-entry-bg hover:bg-border/60 disabled:opacity-50 text-fg border border-border rounded-md px-3 py-1.5 text-xs transition-colors cursor-pointer shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`} />
+                {syncing ? "Mengunduh…" : "Sync dari GitHub"}
+              </button>
+            </div>
+
+            {syncMsg && (
+              <div className="text-fg bg-entry-bg border border-border rounded-md px-2.5 py-1.5">
+                {syncMsg}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 font-mono">
+              {status.files.map((f) => (
+                <div
+                  key={f.path}
+                  className="flex items-center justify-between gap-2 px-2 py-1 rounded bg-entry-bg border border-border/70"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    {f.present ? (
+                      <Check className="w-3 h-3 text-fg shrink-0" />
+                    ) : (
+                      <Minus className="w-3 h-3 text-muted shrink-0" />
+                    )}
+                    <span className={f.present ? "text-fg truncate" : "text-muted truncate"}>
+                      {f.path}
+                    </span>
+                  </span>
+                  <span className="text-muted shrink-0">
+                    {f.present ? formatBytes(f.size) : "missing"}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border">
+              <div className="flex flex-wrap gap-1.5">
+                <span className="text-muted mr-1 self-center">Toolchain:</span>
+                {status.tools.map((tool) => (
+                  <span
+                    key={tool.name}
+                    className={`font-mono px-2 py-0.5 rounded border ${
+                      tool.present
+                        ? "bg-entry-bg border-border text-fg"
+                        : "bg-entry-bg border-border/50 text-muted line-through"
+                    }`}
+                  >
+                    {tool.name}
+                  </span>
+                ))}
+              </div>
+              {status.sha256 && (
+                <span className="font-mono text-muted" title={status.sha256}>
+                  SHA256: {status.sha256.slice(0, 12)}…
+                </span>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* Primary Patch action */}
+        <button
+          type="button"
+          disabled={busy || !inputFile}
+          onClick={() => void runPatch()}
+          className="w-full bg-accent text-accent-fg hover:opacity-90 disabled:bg-panel disabled:text-muted disabled:border disabled:border-border font-semibold text-sm rounded-md py-3 transition-opacity cursor-pointer disabled:cursor-not-allowed"
+        >
+          {busy ? (stageLabel ? `Memproses — ${stageLabel}` : "Memproses…") : "Patch vendor.img"}
+        </button>
+
+        {/* Progress bar */}
+        <div className="w-full h-1.5 bg-trough rounded-sm overflow-hidden">
+          <div
+            className="h-full bg-accent transition-[width] duration-200"
+            style={{ width: `${progress}%` }}
+          />
+        </div>
+
+        {/* Inline error notice */}
+        {errorMsg && (
+          <div className="bg-panel border border-border rounded-md px-3.5 py-2.5 text-sm flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Success / download banner */}
+        {doneState && (
+          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="text-sm">
+                <div className="font-semibold">Image vendor Advan X1 siap diunduh</div>
+                <div className="text-xs text-muted font-mono mt-0.5">
+                  {doneState.result.outputName} · {formatBytes(doneState.result.outputSize)} ·{" "}
+                  {doneState.result.inputFormat.toUpperCase()}
+                  {doneState.result.inputWasSparse ? " (sparse)" : " (raw)"} ·{" "}
+                  {doneState.result.overlaidCount} lib64 · {doneState.result.seLinuxEntriesAdded}{" "}
+                  SELinux · mode {doneState.result.loaderMode}
+                </div>
+              </div>
+              <a
+                href={`/api/download/${doneState.jobId}`}
+                download={doneState.result.outputName}
+                className="inline-flex items-center gap-2 bg-accent text-accent-fg hover:opacity-90 font-semibold text-sm px-4 py-2 rounded-md transition-opacity"
+              >
+                <Download className="w-4 h-4" />
+                Unduh {doneState.result.outputName}
+              </a>
+            </div>
+            <div className="bg-log-bg border border-border rounded-md p-2.5 font-mono text-xs text-log-fg overflow-x-auto">
+              <div>fastboot flash vbmeta --disable-verity --disable-verification vbmeta.img</div>
+              <div>fastboot flash vendor {doneState.result.outputName}</div>
+              <div>fastboot reboot</div>
+            </div>
+          </section>
+        )}
+
+        {/* Log console */}
+        <section className="flex-1 min-h-[220px] max-h-[380px] bg-log-bg border border-border rounded-md overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
+          {logLines.length === 0 ? (
+            <span className="text-muted">Log proses patch akan muncul di sini.</span>
+          ) : (
+            <pre className="whitespace-pre-wrap break-all m-0">
+              {logLines.join("\n")}
+              <div ref={logEndRef} />
+            </pre>
+          )}
+        </section>
+
+        {/* Footer credits row */}
+        <footer className="flex items-center justify-between text-xs text-muted pt-1">
+          <a
+            href="https://github.com/ilfaraketik1/mesa-advan-x1"
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-fg transition-colors"
+          >
+            Payload: ilfaraketik1/mesa-advan-x1
+          </a>
+          <a
+            href="https://github.com/ilfaraketik1/panfrost-advan-x1"
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-fg transition-colors"
+          >
+            ilfaraketik1/panfrost-advan-x1
+          </a>
+        </footer>
+      </div>
+
+      {/* Settings Dialog */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          onClick={() => setSettingsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-panel border border-border rounded-xl p-5 flex flex-col gap-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">Pengaturan</h2>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Tutup pengaturan"
+                className="p-1 rounded hover:bg-entry-bg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <span className="text-sm font-semibold">Tema</span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setTheme("dark")}
+                  className={`px-3.5 py-1.5 rounded-md text-sm border cursor-pointer ${
+                    theme === "dark"
+                      ? "bg-accent text-accent-fg border-accent font-medium"
+                      : "bg-entry-bg text-fg border-border"
+                  }`}
+                >
+                  Dark
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme("light")}
+                  className={`px-3.5 py-1.5 rounded-md text-sm border cursor-pointer ${
+                    theme === "light"
+                      ? "bg-accent text-accent-fg border-accent font-medium"
+                      : "bg-entry-bg text-fg border-border"
+                  }`}
+                >
+                  Light
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-entry-bg border border-border rounded-lg p-3 flex flex-col gap-1.5">
+              <div className="text-xs font-bold flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Peringatan Advan X1
+              </div>
+              <p className="text-xs text-muted leading-relaxed">
+                Partisi <code className="font-mono text-fg/80">/vendor</code> Advan X1 bertipe{" "}
+                <strong className="text-fg/90">EROFS read-only (0 KB kosong)</strong>. Tool ini
+                membongkar, menyisipkan library Mesa arm64-v8a beserta konteks SELinux{" "}
+                <code className="font-mono text-fg/80">u:object_r:same_process_hal_file:s0</code>,
+                lalu melakukan repack ke image baru. Selalu simpan backup{" "}
+                <code className="font-mono text-fg/80">vendor.img</code> dan{" "}
+                <code className="font-mono text-fg/80">vbmeta.img</code> stok sebelum flashing.
+              </p>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="text-sm px-3 py-1.5 rounded-md hover:bg-entry-bg cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
