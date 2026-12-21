@@ -1,0 +1,199 @@
+name: Android APK (Advan X1 Mesa Patcher)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apk/**"
+      - "payload/payload_manifest.json"
+      - "payload/system.prop"
+      - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "apk/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+    inputs:
+      payload_tag:
+        description: "Release tag di ilfaraketik1/mesa-advan-x1"
+        required: false
+        default: "advan-x1-latest"
+        type: string
+      release_tag:
+        description: "Opsional: tag GitHub Release untuk mempublikasikan APK (kosong = artifact saja)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Tandai release sebagai pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    name: Build AdvanX1-Mesa-Patcher.apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download & verify Mesa Advan X1 payload
+        env:
+          PAYLOAD_TAG: ${{ inputs.payload_tag || 'advan-x1-latest' }}
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/ilfaraketik1/mesa-advan-x1/releases/download/${PAYLOAD_TAG}"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          echo "Downloading payload from ${BASE_URL}..."
+          curl -fsSL -o "${TMP_DIR}/mesa-advan-x1.zip" "${BASE_URL}/mesa-advan-x1.zip"
+          curl -fsSL -o "${TMP_DIR}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt"
+          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
+
+          (cd "${TMP_DIR}" && sha256sum -c SHA256SUMS.txt)
+
+          rm -rf payload/vendor
+          mkdir -p payload/vendor
+          unzip -o "${TMP_DIR}/mesa-advan-x1.zip" -d payload/vendor
+          cp "${TMP_DIR}/SHA256SUMS.txt" payload/SHA256SUMS.txt
+          cp "${TMP_DIR}/payload-metadata.json" payload/payload-metadata.json
+
+          for required in \
+            payload/vendor/lib64/egl/libEGL_mesa.so \
+            payload/vendor/lib64/egl/libGLESv1_CM_mesa.so \
+            payload/vendor/lib64/egl/libGLESv2_mesa.so \
+            payload/vendor/lib64/egl/libgallium_dri.so \
+            payload/vendor/lib64/hw/vulkan.panvk.so; do
+            test -s "$required" || { echo "Missing required payload file: $required" >&2; exit 1; }
+          done
+
+          ls -lh payload/vendor/lib64/egl/ payload/vendor/lib64/hw/
+
+      - name: Ensure Android arm64 EROFS toolchain binaries
+        run: |
+          set -euo pipefail
+          mkdir -p bin/Android/aarch64
+          UPSTREAM="https://raw.githubusercontent.com/Swaggyxren/MaliVK13Patcher/main/bin/Android/aarch64"
+          for tool in extract.erofs mkfs.erofs mke2fs e2fsdroid img2simg; do
+            if [ ! -s "bin/Android/aarch64/${tool}" ]; then
+              echo "Fetching ${tool} (arm64-v8a)..."
+              curl -fsSL -o "bin/Android/aarch64/${tool}" "${UPSTREAM}/${tool}"
+            fi
+            chmod +x "bin/Android/aarch64/${tool}"
+          done
+          ls -lh bin/Android/aarch64/
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Prepare release keystore from SIGNING_KEY secret
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS || secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_KEY}" ]; then
+            echo "SIGNING_KEY secret tidak diset — fallback ke debug keystore."
+            exit 0
+          fi
+
+          if [ -z "${KEY_STORE_PASSWORD}" ]; then
+            echo "ERROR: SIGNING_KEY tersedia tetapi secret KEY_STORE_PASSWORD belum diset." >&2
+            exit 1
+          fi
+
+          KEYSTORE_PATH="${RUNNER_TEMP}/release.keystore"
+          printf '%s' "${SIGNING_KEY}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_PATH}"
+          test -s "${KEYSTORE_PATH}" || { echo "ERROR: Hasil decode SIGNING_KEY kosong." >&2; exit 1; }
+
+          RESOLVED_ALIAS="${KEY_ALIAS}"
+          if [ -z "${RESOLVED_ALIAS}" ]; then
+            RESOLVED_ALIAS="$(keytool -list -keystore "${KEYSTORE_PATH}" -storepass "${KEY_STORE_PASSWORD}" 2>/dev/null \
+              | awk -F',' '/PrivateKeyEntry/{print $1; exit}' || true)"
+          fi
+          if [ -z "${RESOLVED_ALIAS}" ]; then
+            echo "ERROR: Alias keystore tidak ditemukan. Tambahkan secret KEY_ALIAS." >&2
+            exit 1
+          fi
+
+          RESOLVED_KEY_PASSWORD="${KEY_PASSWORD:-${KEY_STORE_PASSWORD}}"
+
+          {
+            echo "RELEASE_STORE_FILE=${KEYSTORE_PATH}"
+            echo "RELEASE_STORE_PASSWORD=${KEY_STORE_PASSWORD}"
+            echo "RELEASE_KEY_ALIAS=${RESOLVED_ALIAS}"
+            echo "RELEASE_KEY_PASSWORD=${RESOLVED_KEY_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+          echo "Release keystore siap dipakai (alias terdeteksi)."
+
+      - name: Build APK (assembleRelease)
+        working-directory: apk
+        run: gradle --no-daemon assembleRelease
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Package APK, verify signature & checksum
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          APK_SRC="$(find apk/app/build/outputs/apk/release -maxdepth 1 -name 'app-release*.apk' | head -n1)"
+          test -n "${APK_SRC}" || { echo "APK output not found" >&2; exit 1; }
+          cp "${APK_SRC}" out/AdvanX1-Mesa-Patcher.apk
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "${APKSIGNER}" ]; then
+            "${APKSIGNER}" verify --print-certs out/AdvanX1-Mesa-Patcher.apk
+          fi
+
+          (cd out && sha256sum AdvanX1-Mesa-Patcher.apk > SHA256SUMS.txt)
+          ls -lh out/
+          cat out/SHA256SUMS.txt
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AdvanX1-Mesa-Patcher-APK
+          path: |
+            out/AdvanX1-Mesa-Patcher.apk
+            out/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release (optional)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag }}
+          name: "Advan X1 Mesa Patcher APK (${{ inputs.release_tag }})"
+          prerelease: ${{ inputs.prerelease == true }}
+          files: |
+            out/AdvanX1-Mesa-Patcher.apk
+            out/SHA256SUMS.txt
+          body: |
+            APK **Advan X1 — Mesa Panfrost & PanVK Patcher** (`arm64-v8a`).
+
+            - **Payload**: `ilfaraketik1/mesa-advan-x1` (`${{ inputs.payload_tag || 'advan-x1-latest' }}`)
+            - **Target**: Advan X1 (`MT6789H / Mali-G57 MC2 r0p1 0x9093`, EROFS raw)
+            - **SELinux**: `u:object_r:same_process_hal_file:s0`
