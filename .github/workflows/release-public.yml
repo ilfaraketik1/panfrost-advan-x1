@@ -1,0 +1,218 @@
+name: Publish Public Release (AX1 DRIVER)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Tag rilis GitHub publik (contoh: latest atau v1.0.1)"
+        required: true
+        default: "latest"
+        type: string
+      release_title:
+        description: "Judul rilis publik (kosong = otomatis dari tag)"
+        required: false
+        default: "AX1 DRIVER (Advan X1)"
+        type: string
+      run_id:
+        description: "Run ID opsional dari workflow android-apk.yml (kosong = run sukses terbaru)"
+        required: false
+        default: ""
+        type: string
+      prerelease:
+        description: "Tandai sebagai pre-release"
+        required: false
+        default: false
+        type: boolean
+      make_latest:
+        description: "Jadikan sebagai Latest Release publik"
+        required: false
+        default: true
+        type: boolean
+      notes:
+        description: "Catatan rilis tambahan (opsional)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: release-public-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-release:
+    name: Publish public GitHub Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve android-apk.yml run and download artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.run_id || '' }}
+        run: |
+          set -euo pipefail
+          RUN_ID="${INPUT_RUN_ID}"
+          if [[ -z "${RUN_ID}" ]]; then
+            RUN_ID="$(gh run list \
+              --repo "${GITHUB_REPOSITORY}" \
+              --workflow=android-apk.yml \
+              --status=success \
+              --limit=1 \
+              --json databaseId \
+              --jq '.[0].databaseId // empty')"
+          fi
+          if [[ -z "${RUN_ID}" ]]; then
+            echo "ERROR: Belum ada run sukses dari android-apk.yml. Jalankan workflow 'Android APK (AX1 DRIVER)' terlebih dahulu atau isi input run_id." >&2
+            exit 1
+          fi
+          echo "Mengunduh artifact AX1-DRIVER-APK dari run #${RUN_ID}..."
+          rm -rf dist-release
+          mkdir -p dist-release
+          gh run download "${RUN_ID}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --name "AX1-DRIVER-APK" \
+            --dir dist-release
+          echo "SOURCE_RUN_ID=${RUN_ID}" >> "${GITHUB_ENV}"
+          ls -lh dist-release
+
+      - name: Verify APK integrity & checksum
+        run: |
+          set -euo pipefail
+          test -s dist-release/AX1-DRIVER.apk || { echo "ERROR: AX1-DRIVER.apk tidak ditemukan atau kosong." >&2; exit 1; }
+          test -s dist-release/SHA256SUMS.txt || { echo "ERROR: SHA256SUMS.txt tidak ditemukan atau kosong." >&2; exit 1; }
+          (cd dist-release && sha256sum -c SHA256SUMS.txt)
+
+          APK_SHA256="$(awk '{print $1}' dist-release/SHA256SUMS.txt | head -n1)"
+          APK_SIZE="$(du -h dist-release/AX1-DRIVER.apk | awk '{print $1}')"
+          {
+            echo "APK_SHA256=${APK_SHA256}"
+            echo "APK_SIZE=${APK_SIZE}"
+          } >> "${GITHUB_ENV}"
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [[ -n "${APKSIGNER}" ]]; then
+            "${APKSIGNER}" verify --print-certs dist-release/AX1-DRIVER.apk
+          else
+            echo "INFO: apksigner tidak ditemukan di runner; melewati inspeksi sertifikat."
+          fi
+
+      - name: Create or update public GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.release_tag || '' }}
+          INPUT_TITLE: ${{ inputs.release_title || '' }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease == true && 'true' || 'false' }}
+          INPUT_MAKE_LATEST: ${{ inputs.make_latest == false && 'false' || 'true' }}
+          EXTRA_NOTES: ${{ inputs.notes || '' }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            RELEASE_TAG="${REF_NAME}"
+            RELEASE_TITLE="AX1 DRIVER (${RELEASE_TAG})"
+            IS_PRERELEASE="false"
+            IS_LATEST="true"
+          else
+            RELEASE_TAG="${INPUT_TAG:-latest}"
+            if [[ -n "${INPUT_TITLE}" ]]; then
+              RELEASE_TITLE="${INPUT_TITLE} (${RELEASE_TAG})"
+            else
+              RELEASE_TITLE="AX1 DRIVER (${RELEASE_TAG})"
+            fi
+            IS_PRERELEASE="${INPUT_PRERELEASE}"
+            IS_LATEST="${INPUT_MAKE_LATEST}"
+          fi
+
+          if [[ "${IS_PRERELEASE}" == "true" ]]; then
+            IS_LATEST="false"
+          fi
+
+          {
+            echo "APK **AX1 DRIVER** (\`com.driver.ax1\`, \`arm64-v8a\`) — rilis publik **${RELEASE_TAG}**."
+            echo ""
+            echo "### Unduhan Langsung (Publik)"
+            echo "- **AX1-DRIVER.apk** (${APK_SIZE}): https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/AX1-DRIVER.apk"
+            echo "- **SHA256SUMS.txt**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/SHA256SUMS.txt"
+            echo ""
+            echo "### Detail Build"
+            echo "- **Target**: Advan X1 (\`MT6789H / Mali-G57 MC2 r0p1 0x9093\`, EROFS raw)"
+            echo "- **Payload Mesa Panfrost & PanVK**: \`ilfaraketik1/mesa-advan-x1\`"
+            echo "- **Payload Mali-G57 r54p1**: \`ilfaraketik1/advan-x1-payload-r54\` (6 aturan SELinux \`same_process_hal_file\`)"
+            echo "- **SELinux**: \`u:object_r:same_process_hal_file:s0\` (cegah denial \`unlabeled:s0\` pada \`surfaceflinger\` / \`gralloc\`)"
+            echo "- **Sumber build run**: \`#${SOURCE_RUN_ID}\`"
+            echo "- **SHA-256 APK**: \`${APK_SHA256}\`"
+            echo ""
+            echo "### Catatan Penting"
+            echo "- Selalu backup \`vendor.img\` dan \`vbmeta.img\` stok sebelum flashing."
+            echo "- Nonaktifkan modul GPU bentrok (mis. \`mali_panfrost_vk13\`) sebelum boot dengan Mali r54p1."
+            if [[ -n "${EXTRA_NOTES}" ]]; then
+              echo ""
+              echo "### Catatan Rilis"
+              printf '%s\n' "${EXTRA_NOTES}"
+            fi
+            echo ""
+            echo "### Verifikasi Checksum"
+            echo '```sh'
+            echo "sha256sum -c SHA256SUMS.txt"
+            echo '```'
+          } > release-notes.md
+
+          FILES=(
+            "dist-release/AX1-DRIVER.apk"
+            "dist-release/SHA256SUMS.txt"
+          )
+
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Memperbarui release publik yang sudah ada: ${RELEASE_TAG}"
+            gh release upload "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --clobber "${FILES[@]}"
+            gh release edit "${RELEASE_TAG}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --draft=false \
+              --title "${RELEASE_TITLE}" \
+              --notes-file release-notes.md \
+              --prerelease="${IS_PRERELEASE}" \
+              --latest="${IS_LATEST}"
+          else
+            echo "Membuat release publik baru: ${RELEASE_TAG}"
+            args=(
+              "${RELEASE_TAG}"
+              "${FILES[@]}"
+              --repo "${GITHUB_REPOSITORY}"
+              --title "${RELEASE_TITLE}"
+              --notes-file release-notes.md
+            )
+            if [[ "${IS_PRERELEASE}" == "true" ]]; then
+              args+=(--prerelease)
+            elif [[ "${IS_LATEST}" == "true" ]]; then
+              args+=(--latest)
+            fi
+            gh release create "${args[@]}"
+          fi
+
+          echo "PUBLISHED_TAG=${RELEASE_TAG}" >> "${GITHUB_ENV}"
+
+      - name: Write public download summary
+        run: |
+          {
+            echo "### Release Publik Berhasil Dipublikasikan"
+            echo ""
+            echo "- **Tag**: \`${PUBLISHED_TAG}\`"
+            echo "- **Build Run**: \`#${SOURCE_RUN_ID}\`"
+            echo "- **APK (${APK_SIZE})**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${PUBLISHED_TAG}/AX1-DRIVER.apk"
+            echo "- **SHA-256**: \`${APK_SHA256}\`"
+            echo "- **Checksum File**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${PUBLISHED_TAG}/SHA256SUMS.txt"
+            echo "- **Halaman Release**: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${PUBLISHED_TAG}"
+          } >> "${GITHUB_STEP_SUMMARY}"

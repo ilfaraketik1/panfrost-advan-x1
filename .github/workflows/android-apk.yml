@@ -99,8 +99,12 @@ jobs:
           curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip"
           curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip.sha256" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip.sha256"
           curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r54p1.txt" "${BASE_URL}/advan-x1-manifest-r54p1.txt"
-          curl -fsSL -o "${TMP_DIR}/file_contexts.add" "${BASE_URL}/file_contexts.add"
-          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
+          curl -fsSL -o "${TMP_DIR}/file_contexts.add" \
+            "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/file_contexts.add" \
+            || curl -fsSL -o "${TMP_DIR}/file_contexts.add" "${BASE_URL}/file_contexts.add"
+          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" \
+            "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/payload-metadata.json" \
+            || curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
 
           (cd "${TMP_DIR}" && sha256sum -c advan-x1-payload-r54p1-packaged.zip.sha256)
 
