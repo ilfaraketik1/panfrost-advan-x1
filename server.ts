@@ -291,8 +291,8 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
     erofsCompression: compressionRaw as ErofsCompressor,
     erofsLevel: levelRaw === 0 ? null : levelRaw,
     timestamp,
-    removeLibladder: parseBool(req.body?.removeLibladder, true),
     applySelinuxRules: parseBool(req.body?.applySelinuxRules, true),
+    applyEglYuvProps: parseBool(req.body?.applyEglYuvProps, true),
     enforceStockMaliProps: parseBool(req.body?.enforceStockMaliProps, false),
     verifyChecksums: parseBool(req.body?.verifyChecksums, true),
   };
@@ -340,7 +340,6 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
         overlaidCount: result.overlaidCount,
         missingCount: result.missingCount,
         verifiedCount: result.verifiedCount,
-        removedDeprecated: result.removedDeprecated,
         seLinuxRulesAdded: result.seLinuxRulesAdded,
         propsMerged: result.propsMerged,
       },

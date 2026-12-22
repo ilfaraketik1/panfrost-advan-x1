@@ -1,0 +1,6 @@
+5bdf0f7e48d3f11791e6e92f0d8b3563d78e8fe8b6589856b89aba21b77c19f4  /vendor/lib64/android.hardware.graphics.common-V6-ndk.so
+83697701ce0c94ef902edf0dd413e220c584b73e6376c4de1503d0bcf2177dac  /vendor/lib64/egl/mt6789/libGLES_mali.so
+c00ab3f0d920cc5dfb22fed7c943a957b08f2a7ea32f5c40b4801e8de2b56def  /vendor/lib64/libgpud.so
+d2f3dbde5d362c5004c210f962b1537d932d44eb2cc611b9f158481d8c95eb82  /vendor/lib64/libmtk_mali_user.so
+31a8b8e05b0f8b935d26f803954ad66ed932a93d939d1d5cb3a1ef2c7f30ba5d  /vendor/lib64/libr54shim.so
+d14704940ec9c3fe59fe98739649d00f2b2f84bb3c18c52d0033acf622aa1cd3  /vendor/lib64/vendor.mediatek.hardware.graphics-V1-ndk.so

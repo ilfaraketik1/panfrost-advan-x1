@@ -8,8 +8,10 @@ on:
       - "payload/payload_manifest.json"
       - "payload/system.prop"
       - "payload_r54/advan-x1-manifest-r54p1.txt"
+      - "payload_r54/advan-x1-manifest-r54p1-delta.txt"
       - "payload_r54/file_contexts.add"
       - "payload_r54/payload-metadata.json"
+      - "payload_r54/system.prop"
       - ".github/workflows/android-apk.yml"
   pull_request:
     paths:
@@ -124,13 +126,25 @@ jobs:
           if [ -f "${TMP_DIR}/extract/module.prop" ]; then
             cp "${TMP_DIR}/extract/module.prop" payload_r54/module.prop
           fi
+          if [ -f "${TMP_DIR}/extract/system.prop" ]; then
+            cp "${TMP_DIR}/extract/system.prop" payload_r54/system.prop
+          else
+            curl -fsSL -o payload_r54/system.prop \
+              "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/egl-yuv-buckets.prop"
+          fi
 
-          echo "Verifying all r54p1 library checksums..."
+          if [ -f "${TMP_DIR}/extract/SHA256SUMS.txt" ]; then
+            cp "${TMP_DIR}/extract/SHA256SUMS.txt" payload_r54/advan-x1-manifest-r54p1-delta.txt
+          else
+            cp "${TMP_DIR}/advan-x1-manifest-r54p1.txt" payload_r54/advan-x1-manifest-r54p1-delta.txt
+          fi
+
+          echo "Verifying all r54p1 delta library checksums..."
           sed -E 's|^([a-fA-F0-9]{64})[[:space:]]+\*?/?vendor/|\1  payload_r54/vendor/|' \
-            payload_r54/advan-x1-manifest-r54p1.txt | sha256sum -c -
+            payload_r54/advan-x1-manifest-r54p1-delta.txt | sha256sum -c -
 
           COUNT="$(find payload_r54/vendor/lib64 -type f -name '*.so' | wc -l)"
-          echo "Verified r54p1 payload libraries: ${COUNT}"
+          echo "Verified r54p1 delta payload libraries: ${COUNT}"
 
       - name: Ensure Android arm64 EROFS toolchain binaries
         run: |

@@ -1,6 +1,6 @@
 id=advan_x1_mali_r54p1
-name=Advan X1 Mali-G57 r54p1
-version=r54p1
+name=Advan X1 Mali-G57 r54p1 (Delta)
+version=r54p1-delta
 versionCode=5401
 author=ilfaraketik1
-description=Payload userspace Mali-G57 r54p1 untuk MediaTek MT6789 (systemless overlay).
+description=Payload userspace Mali-G57 r54p1 untuk MediaTek MT6789H (systemless overlay).

@@ -31,7 +31,9 @@ interface R54PayloadStatus {
   sourceRepo: string;
   releaseTag: string;
   selinuxContext: string;
-  deprecatedLib: string;
+  packagingMode?: string;
+  manifestFile?: string;
+  excludedUnchangedCount?: number;
   metadata: {
     device?: string;
     soc?: string;
@@ -40,6 +42,12 @@ interface R54PayloadStatus {
     kbase_ddk?: string;
     target_revision?: string;
     baseline_revision?: string;
+    device_props?: {
+      android_release?: string;
+      sdk?: string;
+      build_id?: string;
+      security_patch?: string;
+    };
     library_count_r54p1?: number;
     library_count_r38p1?: number;
     manifest_delta?: {
@@ -47,6 +55,11 @@ interface R54PayloadStatus {
       modified?: number;
       removed?: number;
       unchanged?: number;
+    };
+    build_prop_delta?: {
+      yuv_buckets_added?: number;
+      properties_added?: number;
+      file?: string;
     };
     selinux?: {
       plat_sepolicy_vers?: string;
@@ -62,6 +75,8 @@ interface R54PayloadStatus {
   addedCount: number;
   modifiedCount: number;
   fileContextsRules: string[];
+  yuvProps: Array<{ key: string; value: string }>;
+  yuvPropsCount: number;
   tools: Array<{ name: string; present: boolean }>;
 }
 
@@ -76,7 +91,6 @@ interface R54PatchDoneResult {
   overlaidCount: number;
   missingCount: number;
   verifiedCount: number;
-  removedDeprecated: boolean;
   seLinuxRulesAdded: number;
   propsMerged: number;
 }
@@ -88,8 +102,8 @@ export default function R54PatcherPage() {
   const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
   const [outputName, setOutputName] = useState("");
 
-  const [removeLibladder, setRemoveLibladder] = useState(true);
   const [applySelinuxRules, setApplySelinuxRules] = useState(true);
+  const [applyEglYuvProps, setApplyEglYuvProps] = useState(true);
   const [enforceStockMaliProps, setEnforceStockMaliProps] = useState(false);
   const [verifyChecksums, setVerifyChecksums] = useState(true);
 
@@ -215,8 +229,8 @@ export default function R54PatcherPage() {
     form.append("outputName", cleanOut);
     form.append("compression", compression);
     form.append("level", String(level));
-    form.append("removeLibladder", String(removeLibladder));
     form.append("applySelinuxRules", String(applySelinuxRules));
+    form.append("applyEglYuvProps", String(applyEglYuvProps));
     form.append("enforceStockMaliProps", String(enforceStockMaliProps));
     form.append("verifyChecksums", String(verifyChecksums));
     if (utcTrim) {
@@ -315,8 +329,9 @@ export default function R54PatcherPage() {
       <p className="text-sm text-muted leading-relaxed -mt-1.5">
         Upgrade stack grafis Mali-G57 <strong className="text-fg font-medium">r38p1 → r54p1</strong>{" "}
         pada <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> Advan X1
-        (MT6789 / Mali-G57 MC2 r0p1 <code className="text-fg/90 font-mono text-[12px]">0x9093</code>,{" "}
-        <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan 41 library dari{" "}
+        (MT6789H / Mali-G57 MC2 r0p1 <code className="text-fg/90 font-mono text-[12px]">0x9093</code>,{" "}
+        <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan paket delta{" "}
+        {status?.totalCount || 6} library (4 baru + 2 diubah) dari{" "}
         <a
           href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
           target="_blank"
@@ -324,7 +339,8 @@ export default function R54PatcherPage() {
           className="text-fg underline underline-offset-2 hover:opacity-80"
         >
           ilfaraketik1/advan-x1-payload-r54
-        </a>{" "}
+        </a>
+        , 12 YUV bucket (<code className="text-fg/90 font-mono text-[12px]">egl-yuv-buckets.prop</code>),
         dan aturan SELinux{" "}
         <code className="text-fg/90 font-mono text-[12px]">u:object_r:same_process_hal_file:s0</code>.
       </p>
@@ -393,16 +409,18 @@ export default function R54PatcherPage() {
             <input
               type="checkbox"
               disabled={busy}
-              checked={removeLibladder}
-              onChange={(e) => setRemoveLibladder(e.target.checked)}
+              checked={applyEglYuvProps}
+              onChange={(e) => setApplyEglYuvProps(e.target.checked)}
               className="mt-0.5 accent-fg cursor-pointer"
             />
             <span>
               <span className="text-fg font-medium">
-                Hapus <code className="font-mono">lib64/libladder.so</code>
+                Tambahkan 12 YUV bucket EGL ke <code className="font-mono">vendor/build.prop</code>
               </span>
               <span className="block text-muted">
-                Library baseline r38p1 yang sudah dihapus pada revisi r54p1.
+                Sisipkan {status?.yuvPropsCount || 24} properti{" "}
+                <code className="font-mono">ro.vendor.arm.egl.configs.*</code> untuk pipeline kamera
+                &amp; recording pada r54p1.
               </span>
             </span>
           </label>
@@ -439,8 +457,11 @@ export default function R54PatcherPage() {
             <span>
               <span className="text-fg font-medium">Verifikasi SHA-256 tiap library</span>
               <span className="block text-muted">
-                Pastikan seluruh 41 file cocok dengan{" "}
-                <code className="font-mono">advan-x1-manifest-r54p1.txt</code> sebelum disalin.
+                Pastikan seluruh {status?.totalCount || 6} file cocok dengan{" "}
+                <code className="font-mono">
+                  {status?.manifestFile ?? "advan-x1-manifest-r54p1-delta.txt"}
+                </code>{" "}
+                sebelum disalin.
               </span>
             </span>
           </label>
@@ -577,8 +598,11 @@ export default function R54PatcherPage() {
                 <span className="text-muted font-mono">({status.releaseTag})</span>
               </div>
               <div className="text-muted font-mono">
-                {status.metadata?.soc ?? "MediaTek MT6789"} · kernel{" "}
-                {status.metadata?.kernel ?? "5.10.276"} ·{" "}
+                {status.metadata?.soc ?? "MediaTek MT6789H"}
+                {status.metadata?.device_props?.android_release
+                  ? ` · Android ${status.metadata.device_props.android_release} (SDK ${status.metadata.device_props.sdk ?? "36.1"})`
+                  : ""}{" "}
+                · kernel {status.metadata?.kernel ?? "5.10.276"} ·{" "}
                 {status.metadata?.kbase_ddk ?? "r32p1-01eac0"} · sepolicy{" "}
                 {status.metadata?.selinux?.plat_sepolicy_vers ?? "202504"}
               </div>
@@ -603,11 +627,17 @@ export default function R54PatcherPage() {
                 ~{delta.modified ?? 0} diubah
               </span>
               <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-muted">
-                -{delta.removed ?? 0} dihapus (libladder.so)
+                -{delta.removed ?? 0} dihapus
               </span>
               <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-muted">
-                ={delta.unchanged ?? 0} identik
+                ={delta.unchanged ?? 0} identik (dilewati, ikut stok)
               </span>
+              {status.metadata?.build_prop_delta?.yuv_buckets_added ? (
+                <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
+                  +{status.metadata.build_prop_delta.yuv_buckets_added} YUV buckets (
+                  {status.metadata.build_prop_delta.properties_added ?? status.yuvPropsCount} prop)
+                </span>
+              ) : null}
             </div>
           )}
 
@@ -702,6 +732,22 @@ export default function R54PatcherPage() {
             </div>
           )}
 
+          {status.yuvProps.length > 0 && (
+            <div className="flex flex-col gap-1 pt-1.5 border-t border-border">
+              <span className="text-muted">
+                Properti EGL YUV ({status.yuvPropsCount} entri dari system.prop /
+                egl-yuv-buckets.prop):
+              </span>
+              <div className="bg-log-bg border border-border rounded-md p-2 font-mono text-[11px] text-log-fg max-h-[120px] overflow-y-auto leading-relaxed">
+                {status.yuvProps.map((prop) => (
+                  <div key={prop.key}>
+                    {prop.key}={prop.value}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border">
             <div className="flex flex-wrap gap-1.5">
               <span className="text-muted mr-1 self-center">Toolchain:</span>
@@ -768,8 +814,7 @@ export default function R54PatcherPage() {
                 {doneState.result.inputFormat.toUpperCase()}
                 {doneState.result.inputWasSparse ? " (sparse)" : " (raw)"} ·{" "}
                 {doneState.result.overlaidCount} lib64 · {doneState.result.seLinuxRulesAdded}{" "}
-                SELinux
-                {doneState.result.removedDeprecated ? " · libladder dihapus" : ""}
+                SELinux · {doneState.result.propsMerged} prop
               </div>
             </div>
             <a

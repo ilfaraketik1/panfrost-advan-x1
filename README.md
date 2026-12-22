@@ -3,7 +3,7 @@
 Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** untuk mem-patch **`vendor.img` stok Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan dua mode patcher terpisah:
 
 1. **Mesa Panfrost & PanVK** — menyisipkan 5 library Mesa OpenGL ES & Vulkan dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1).
-2. **Mali-G57 r54p1 Patcher** — upgrade stack grafis Mali `r38p1 → r54p1` (41 library `arm64-v8a` + aturan SELinux `file_contexts.add` + opsional hapus `libladder.so`) dari [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54).
+2. **Mali-G57 r54p1 Patcher** — upgrade stack grafis Mali `r38p1 → r54p1` (paket delta **6 library `arm64-v8a`**: 4 baru + 2 diubah, + 12 YUV bucket EGL + aturan SELinux `file_contexts.add`) dari [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54).
 
 Tool ini membongkar `vendor.img`, menyisipkan library payload beserta entri `fs_config` dan label SELinux `u:object_r:same_process_hal_file:s0`, lalu melakukan repack kembali ke image baru. Tool ini **tidak** mem-flash otomatis ke perangkat — hasil patch di-flash manual melalui **fastboot** atau **recovery**.
 
@@ -60,18 +60,19 @@ Mode loader grafis (`vendor/build.prop`):
 
 ### 2. Mali-G57 r54p1 Patcher (`#r54`)
 
-Diambil dari rilis [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/tag/r54p1-latest) (`r54p1-latest`) berisi **41 library `arm64-v8a`** (verifikasi SHA-256 arsip **dan** seluruh 41 file terhadap `advan-x1-manifest-r54p1.txt`):
+Diambil dari rilis [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/tag/r54p1-latest) (`r54p1-latest`, mode **delta-only**) berisi **6 library `arm64-v8a`** yang berbeda dari baseline `r38p1` (verifikasi SHA-256 arsip **dan** seluruh 6 file terhadap `advan-x1-manifest-r54p1-delta.txt`):
 
-- **Ditambahkan (5)**: `android.hardware.graphics.allocator-V2-ndk.so`, `android.hardware.graphics.common-V6-ndk.so`, `libmtk_mali_user.so`, `libr54shim.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`
+- **Ditambahkan (4)**: `android.hardware.graphics.common-V6-ndk.so`, `libmtk_mali_user.so`, `libr54shim.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`
 - **Diubah (2)**: `egl/mt6789/libGLES_mali.so`, `libgpud.so`
-- **Dihapus (1)**: `lib64/libladder.so` (opsi aktif secara default)
-- **Identik (34)**: library pendukung grafis & MediaTek `mt6789`
+- **Dihapus (0)**: `lib64/libladder.so` tetap dipertahankan seperti di vendor `r54p1` asli
+- **Identik (65)**: dilewati (tetap memakai library stok `r38p1` di `vendor.img`)
+- **EGL YUV (`system.prop` / `egl-yuv-buckets.prop`)**: 12 YUV bucket (24 properti `ro.vendor.arm.egl.configs.*`) untuk pipeline kamera & recording pada `r54p1`.
 - **SELinux (`file_contexts.add`)**: menambahkan 3 aturan `u:object_r:same_process_hal_file:s0` untuk `libmtk_mali_user.so`, `libr54shim.so`, dan `vendor.mediatek.hardware.graphics-V1-ndk.so`.
 
 Opsi patch r54p1:
-- Hapus `lib64/libladder.so` (deprecated dari baseline `r38p1`)
+- Tambahkan 12 YUV bucket EGL (24 properti `ro.vendor.arm.egl.configs.*`) ke `vendor/build.prop`
 - Tambahkan 3 aturan SELinux dari `file_contexts.add`
-- Verifikasi SHA-256 seluruh 41 library sebelum menyalin
+- Verifikasi SHA-256 seluruh 6 library delta sebelum menyalin
 - Pastikan properti loader stok Mali (`ro.hardware.egl=meow`, `ro.hardware.vulkan=mali`, `ro.hardware.gralloc=common`) — opsional
 
 ## Fitur Utama
@@ -82,7 +83,7 @@ Opsi patch r54p1:
 - Repack menggunakan toolchain Linux `x86_64` bawaan di `bin/Linux/x86_64/` (`simg2img`, `extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) serta `debugfs` sistem untuk input `ext4`.
 - Penambahan otomatis entri `vendor_fs_config` dan `vendor_file_contexts`.
 - Opsi repack EROFS lanjutan: kompresi (`lz4`, `lz4hc`, `lzma`, `deflate`, `zstd`), level `0–9`, dan fixed UTC timestamp.
-- Inspektor payload lengkap (pencarian & filter `Semua / Baru / Diubah` pada 41 library r54p1) + tombol **Sync dari GitHub** di kedua halaman.
+- Inspektor payload lengkap (pencarian & filter `Semua / Baru / Diubah` pada 6 library delta r54p1 + daftar 24 properti EGL YUV) + tombol **Sync dari GitHub** di kedua halaman.
 - Streaming log real-time, tema **Dark / Light**, serta tautan unduh langsung hasil patch.
 
 ## Cara Flashing
@@ -132,7 +133,7 @@ Proyek Android (`apk/`, Kotlin + Jetpack Compose, package `com.driver.ax1`) diba
 2. Workflow berjalan otomatis setiap `push` ke `main` (pada perubahan `apk/**`, manifest payload, atau workflow) maupun manual melalui **Actions → Android APK (AX1 DRIVER) → Run workflow**.
 3. Tahapan otomatis:
    - Mengunduh & memverifikasi SHA-256 `mesa-advan-x1.zip` dari `ilfaraketik1/mesa-advan-x1` (`advan-x1-latest`).
-   - Mengunduh & memverifikasi SHA-256 arsip serta 41 checksum library `advan-x1-payload-r54p1-packaged.zip` dari `ilfaraketik1/advan-x1-payload-r54` (`r54p1-latest`).
+   - Mengunduh & memverifikasi SHA-256 arsip serta 6 checksum library delta `advan-x1-payload-r54p1-packaged.zip` dari `ilfaraketik1/advan-x1-payload-r54` (`r54p1-latest`).
    - Menyiapkan biner native `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`).
    - Menjalankan `gradle --no-daemon assembleRelease` (JDK 17, Android SDK 35, Gradle 8.9) dengan aset r54p1 terpisah di `assets/r54/`.
    - Mengunggah artifact **`AX1-DRIVER-APK`** (`AX1-DRIVER.apk` + `SHA256SUMS.txt`).
@@ -148,8 +149,8 @@ Parameter opsional saat manual dispatch: `payload_tag` (default `advan-x1-latest
 | `GET` | `/api/status` | Status manifest Mesa, daftar 5 library, checksum SHA-256, dan toolchain. |
 | `POST` | `/api/payload/sync` | Unduh ulang `mesa-advan-x1.zip` (`advan-x1-latest`), verifikasi SHA-256, ekstrak ke `payload/vendor/`. |
 | `POST` | `/api/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mesa, streaming log (`application/x-ndjson`). |
-| `GET` | `/api/r54/status` | Status manifest `r54p1`, daftar 41 library (filter `added`/`modified`), aturan `file_contexts.add`, dan toolchain. |
-| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r54p1-packaged.zip` (`r54p1-latest`), verifikasi SHA-256 arsip + 41 file, ekstrak ke `payload_r54/vendor/`. |
+| `GET` | `/api/r54/status` | Status manifest delta `r54p1`, daftar 6 library (filter `added`/`modified`), 24 properti EGL YUV, aturan `file_contexts.add`, dan toolchain. |
+| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r54p1-packaged.zip` (`r54p1-latest`), verifikasi SHA-256 arsip + 6 file delta, ekstrak ke `payload_r54/vendor/`. |
 | `POST` | `/api/r54/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mali `r54p1`, streaming log (`application/x-ndjson`). |
 | `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch (Mesa maupun `r54p1`). |
 
@@ -167,10 +168,10 @@ Parameter opsional saat manual dispatch: `payload_tag` (default `advan-x1-latest
 │           └── R54Patcher.kt    # Pipeline patch Mali r54p1 (assets/r54/vendor/)
 ├── bin/Linux/x86_64/            # Toolchain statis Linux x86_64 (erofs-utils & android-tools)
 ├── payload/                     # Payload Mesa Panfrost & PanVK (5 lib64)
-├── payload_r54/                 # Payload Mali-G57 r54p1 (41 lib64 + manifest + file_contexts.add)
+├── payload_r54/                 # Payload delta Mali-G57 r54p1 (6 lib64 + manifest + system.prop + file_contexts.add)
 ├── server/
 │   ├── patcher.ts               # Pipeline patch Mesa & helper EROFS/ext4 bersama
-│   └── r54Patcher.ts            # Sync, verifikasi 41 SHA-256, dan pipeline patch r54p1
+│   └── r54Patcher.ts            # Sync, verifikasi 6 SHA-256 delta, dan pipeline patch r54p1
 ├── server.ts                    # Server Express + Vite middleware
 └── src/
     ├── App.tsx                  # Shell AX1 DRIVER, navigasi tab (#mesa / #r54), halaman Mesa

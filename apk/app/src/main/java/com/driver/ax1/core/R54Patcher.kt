@@ -11,11 +11,11 @@ import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Pipeline patch vendor.img Mali-G57 r38p1 -> r54p1 khusus Advan X1 (MT6789, arm64-v8a):
+ * Pipeline patch vendor.img Mali-G57 r38p1 -> r54p1 khusus Advan X1 (MT6789H, arm64-v8a):
  *   salin input SAF -> deteksi magic header (raw EROFS) -> extract via libextract_erofs.so
- *   -> verifikasi SHA-256 & overlay 41 library r54p1 dari assets/r54/vendor/
- *   -> opsional hapus lib64/libladder.so -> tambah fs_config & SELinux file_contexts.add
- *   -> opsional pastikan properti loader stok Mali -> repack via libmkfs_erofs.so -> simpan ke SAF.
+ *   -> verifikasi SHA-256 & overlay 6 library delta r54p1 (4 baru + 2 diubah) dari assets/r54/vendor/
+ *   -> tambah fs_config & SELinux file_contexts.add
+ *   -> merge 12 YUV bucket (system.prop) & opsional loader stok Mali -> repack via libmkfs_erofs.so -> simpan ke SAF.
  */
 class R54Patcher(private val context: Context) {
 
@@ -23,8 +23,8 @@ class R54Patcher(private val context: Context) {
         val erofsCompression: String = "lz4hc",
         val erofsLevel: Int? = 9,
         val timestamp: Long? = null,
-        val removeLibladder: Boolean = true,
         val applySelinuxRules: Boolean = true,
+        val applyEglYuvProps: Boolean = true,
         val verifyChecksums: Boolean = true,
         val enforceStockMaliProps: Boolean = false,
     ) {
@@ -38,7 +38,7 @@ class R54Patcher(private val context: Context) {
         val sha256: String,
     )
 
-    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r54p1_v1")
+    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r54p1_v3")
     private val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
 
     suspend fun preparePayloadAsync() = withContext(Dispatchers.IO) {
@@ -106,7 +106,7 @@ class R54Patcher(private val context: Context) {
             layout.fsConfig?.let { log("  fs_config: ${it.name}") }
             layout.fileContexts?.let { log("  file_contexts: ${it.name}") }
 
-            log("[2/5] Menyalin 41 library Mali-G57 r54p1 (arm64-v8a)")
+            log("[2/5] Menyalin ${entries.size} library Mali-G57 r54p1 (arm64-v8a)")
             val payloadVendor = File(payloadCacheDir, "vendor")
             val copied = mutableListOf<String>()
             var missingCount = 0
@@ -115,9 +115,7 @@ class R54Patcher(private val context: Context) {
                 val src = File(payloadVendor, entry.relPath)
                 val dst = File(layout.vendorRoot, entry.relPath)
                 if (!src.exists()) {
-                    log("  WARNING: file payload tidak ditemukan, dilewati: ${entry.relPath}")
-                    missingCount++
-                    continue
+                    throw PatchException("Library delta r54p1 tidak ditemukan di aset APK: ${entry.relPath}")
                 }
                 if (options.verifyChecksums) {
                     val actual = sha256File(src)
@@ -139,16 +137,6 @@ class R54Patcher(private val context: Context) {
                 copied.add(entry.relPath)
             }
 
-            if (options.removeLibladder) {
-                val deprecated = File(layout.vendorRoot, DEPRECATED_LIB)
-                if (deprecated.exists()) {
-                    deprecated.delete()
-                    log("  removed deprecated r38p1 library: $DEPRECATED_LIB")
-                } else {
-                    log("  deprecated library tidak ada (dilewati): $DEPRECATED_LIB")
-                }
-            }
-
             if (layout.fsConfig != null && copied.isNotEmpty()) {
                 ensureFsConfigEntries(layout.fsConfig, copied, log)
             }
@@ -166,7 +154,21 @@ class R54Patcher(private val context: Context) {
 
             log("[3/5] Mengatur vendor/build.prop")
             val buildProp = File(layout.vendorRoot, "build.prop")
-            val propsToSet = if (options.enforceStockMaliProps) STOCK_MALI_PROPS else emptyList()
+            val propMap = linkedMapOf<String, String>()
+            if (options.applyEglYuvProps) {
+                val yuvPropFile = File(payloadCacheDir, YUV_PROP_FILE)
+                if (yuvPropFile.exists()) {
+                    val yuvProps = parseProps(yuvPropFile.readText())
+                    for ((k, v) in yuvProps) propMap[k] = v
+                    log("  memuat ${yuvProps.size} properti EGL YUV bucket dari $YUV_PROP_FILE")
+                } else {
+                    log("  NOTE: $YUV_PROP_FILE tidak ditemukan di aset r54.")
+                }
+            }
+            if (options.enforceStockMaliProps) {
+                for ((k, v) in STOCK_MALI_PROPS) propMap[k] = v
+            }
+            val propsToSet = propMap.entries.map { it.key to it.value }
             mergeBuildProp(buildProp, propsToSet, log)
 
             val outRaw = File(workdir, "vendor.r54p1.img")
@@ -219,6 +221,7 @@ class R54Patcher(private val context: Context) {
 
         copyAssetFile("$ASSET_PREFIX/$MANIFEST_FILE", File(payloadCacheDir, MANIFEST_FILE))
         runCatching { copyAssetFile("$ASSET_PREFIX/file_contexts.add", File(payloadCacheDir, "file_contexts.add")) }
+        runCatching { copyAssetFile("$ASSET_PREFIX/$YUV_PROP_FILE", File(payloadCacheDir, YUV_PROP_FILE)) }
         runCatching { copyAssetFile("$ASSET_PREFIX/payload-metadata.json", File(payloadCacheDir, "payload-metadata.json")) }
         runCatching { copyAssetFile("$ASSET_PREFIX/SHA256SUMS.txt", File(payloadCacheDir, "SHA256SUMS.txt")) }
 
@@ -253,6 +256,20 @@ class R54Patcher(private val context: Context) {
             .map { it.trim() }
             .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains(Regex("\\s+")) }
             .toList()
+    }
+
+    private fun parseProps(text: String): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        for (raw in text.lineSequence()) {
+            val s = raw.trim()
+            if (s.isEmpty() || s.startsWith("#")) continue
+            val eqIdx = s.indexOf('=')
+            if (eqIdx <= 0) continue
+            val key = s.substring(0, eqIdx).trim()
+            val value = s.substring(eqIdx + 1).trim()
+            if (key.isNotEmpty()) out.add(key to value)
+        }
+        return out
     }
 
     private fun sha256File(file: File): String {
@@ -536,11 +553,10 @@ class R54Patcher(private val context: Context) {
 
     companion object {
         private const val ASSET_PREFIX = "r54"
-        private const val MANIFEST_FILE = "advan-x1-manifest-r54p1.txt"
-        private const val DEPRECATED_LIB = "lib64/libladder.so"
+        private const val MANIFEST_FILE = "advan-x1-manifest-r54p1-delta.txt"
+        private const val YUV_PROP_FILE = "system.prop"
 
         private val ADDED_FILES = setOf(
-            "lib64/android.hardware.graphics.allocator-V2-ndk.so",
             "lib64/android.hardware.graphics.common-V6-ndk.so",
             "lib64/libmtk_mali_user.so",
             "lib64/libr54shim.so",

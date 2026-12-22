@@ -1,0 +1,27 @@
+# Mali r54p1: the 12 YUV buckets r54p1 reads that r38p1 never did (RS4 crDroid 20260908, measured
+# there: without them 6 recordable configs and camera GL pipelines fail; with them 47). The RGB
+# buckets above are this device's own and are deliberately left unchanged.
+ro.vendor.arm.egl.configs.nv12.hal_format=0x200
+ro.vendor.arm.egl.configs.nv12.recordable=true
+ro.vendor.arm.egl.configs.nv21.hal_format=0x201
+ro.vendor.arm.egl.configs.nv21.recordable=true
+ro.vendor.arm.egl.configs.nv16.hal_format=0x10
+ro.vendor.arm.egl.configs.nv16.recordable=true
+ro.vendor.arm.egl.configs.yuyv.hal_format=0x202
+ro.vendor.arm.egl.configs.yuyv.recordable=true
+ro.vendor.arm.egl.configs.y0l2.hal_format=0x203
+ro.vendor.arm.egl.configs.y0l2.recordable=true
+ro.vendor.arm.egl.configs.p010.hal_format=0x204
+ro.vendor.arm.egl.configs.p010.recordable=true
+ro.vendor.arm.egl.configs.p210.hal_format=0x205
+ro.vendor.arm.egl.configs.p210.recordable=true
+ro.vendor.arm.egl.configs.y210.hal_format=0x206
+ro.vendor.arm.egl.configs.y210.recordable=true
+ro.vendor.arm.egl.configs.y410.hal_format=0x207
+ro.vendor.arm.egl.configs.y410.recordable=true
+ro.vendor.arm.egl.configs.q410.hal_format=0x20a
+ro.vendor.arm.egl.configs.q410.recordable=true
+ro.vendor.arm.egl.configs.yuv420.hal_format=0x208
+ro.vendor.arm.egl.configs.yuv420.recordable=true
+ro.vendor.arm.egl.configs.yvu420.hal_format=0x20e
+ro.vendor.arm.egl.configs.yvu420.recordable=true

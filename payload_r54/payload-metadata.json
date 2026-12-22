@@ -1,19 +1,55 @@
 {
   "device": "Advan X1",
-  "soc": "MediaTek MT6789 (Helio G99/G100)",
+  "soc": "MediaTek MT6789H (Helio G99/G100)",
   "gpu": "Mali-G57 2 cores r0p1 0x9093",
   "kernel": "5.10.276-g27693986",
   "kbase_ddk": "r32p1-01eac0 (UK 11.38)",
   "target_revision": "r54p1",
   "baseline_revision": "r38p1",
-  "abi": ["arm64-v8a"],
-  "library_count_r54p1": 41,
-  "library_count_r38p1": 37,
+  "abi": [
+    "arm64-v8a"
+  ],
+  "device_props": {
+    "brand": "ADVAN",
+    "model": "6781",
+    "product": "ADVAN_X1",
+    "platform": "mt6789",
+    "soc_model": "MT6789H",
+    "android_release": "16",
+    "sdk": "36.1",
+    "build_id": "BP4A.251205.006",
+    "security_patch": "2025-04-05",
+    "hardware_egl": "meow",
+    "hardware_vulkan": "mali"
+  },
+  "sources": {
+    "libs_r38p1": "eglr38.tar.xz",
+    "libs_r54p1": "eglr54.tar.xz",
+    "etc_r38p1": "etcr38-1.zip",
+    "etc_r54p1": "etcr54-1.zip",
+    "build_prop_r38p1": "buildr38.prop",
+    "build_prop_r54p1": "buildr54.prop"
+  },
+  "library_count_r54p1": 71,
+  "library_count_r38p1": 67,
   "manifest_delta": {
-    "added": 5,
+    "added": 4,
     "modified": 2,
-    "removed": 1,
-    "unchanged": 34
+    "removed": 0,
+    "unchanged": 65
+  },
+  "etc_diff": {
+    "total_files": 428,
+    "modified": 1,
+    "unchanged": 427,
+    "changed_files": [
+      "etc/selinux/vendor_file_contexts"
+    ]
+  },
+  "build_prop_delta": {
+    "yuv_buckets_added": 12,
+    "properties_added": 24,
+    "file": "payload/egl-yuv-buckets.prop"
   },
   "selinux": {
     "plat_sepolicy_vers": "202504",
@@ -21,9 +57,37 @@
     "context_label": "u:object_r:same_process_hal_file:s0",
     "added_rules": 3,
     "archive_r38": "advan-x1-selinuxr38.zip",
-    "archive_r54": "advan-x1-selinuxr54.zip"
+    "archive_r54": "advan-x1-selinuxr54.zip",
+    "synced_with_etc_zip": true
   },
   "vendor_mount": "erofs read-only (systemless overlay required)",
   "manifest_r54p1": "advan-x1-manifest-r54p1.txt",
-  "manifest_r38p1": "advan-x1-manifest-r38p1.txt"
+  "manifest_r38p1": "advan-x1-manifest-r38p1.txt",
+  "notes": [
+    "All 67 binaries in eglr38.tar.xz and 71 binaries in eglr54.tar.xz verified as ELF64 AArch64 (arm64-v8a).",
+    "eglr38.tar.xz note: egl/libGLES_mali.so matches r54p1 SHA-256 (83697701ce0c...), while egl/mt6789/libGLES_mali.so is r38p1 (3a5cf2dda7e0... -> 83697701ce0c...).",
+    "etc/selinux/* inside etcr38-1.zip and etcr54-1.zip matches advan-x1-selinuxr38.zip and advan-x1-selinuxr54.zip byte-for-byte."
+  ],
+  "packaging_mode": "delta-only (added & modified vs r38p1)",
+  "manifest_r54p1_delta": "advan-x1-manifest-r54p1-delta.txt",
+  "delta_payload": {
+    "included_library_count": 6,
+    "excluded_unchanged_library_count": 65,
+    "added_libraries": [
+      "/vendor/lib64/android.hardware.graphics.common-V6-ndk.so",
+      "/vendor/lib64/libmtk_mali_user.so",
+      "/vendor/lib64/libr54shim.so",
+      "/vendor/lib64/vendor.mediatek.hardware.graphics-V1-ndk.so"
+    ],
+    "modified_libraries": [
+      "/vendor/lib64/egl/mt6789/libGLES_mali.so",
+      "/vendor/lib64/libgpud.so"
+    ],
+    "included_etc_files": [
+      "/vendor/etc/selinux/vendor_file_contexts"
+    ],
+    "excluded_unchanged_etc_count": 427,
+    "included_build_prop_delta": "payload/egl-yuv-buckets.prop (system.prop)",
+    "included_selinux_rules_add": "payload/file_contexts.add"
+  }
 }

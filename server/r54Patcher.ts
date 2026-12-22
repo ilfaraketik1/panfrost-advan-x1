@@ -16,6 +16,7 @@ import {
   getLinuxBinDir,
   mergeBuildProp,
   normalizeVendorLayout,
+  parseProp,
   resolveBin,
   runCmd,
 } from "./patcher.ts";
@@ -23,14 +24,16 @@ import {
 export const R54_REPO_URL = "https://github.com/ilfaraketik1/advan-x1-payload-r54";
 export const R54_RELEASE_TAG = "r54p1-latest";
 export const R54_RELEASE_BASE = `${R54_REPO_URL}/releases/download/${R54_RELEASE_TAG}`;
+export const R54_RAW_BASE =
+  "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main";
 export const R54_SELINUX_CONTEXT = "u:object_r:same_process_hal_file:s0";
 export const R54_PAYLOAD_DIR_NAME = "payload_r54";
 export const R54_ZIP_NAME = "advan-x1-payload-r54p1-packaged.zip";
 export const R54_MANIFEST_NAME = "advan-x1-manifest-r54p1.txt";
-export const R54_DEPRECATED_LIB = "lib64/libladder.so";
+export const R54_DELTA_MANIFEST_NAME = "advan-x1-manifest-r54p1-delta.txt";
+export const R54_YUV_PROP_FILE = "system.prop";
 
 const R54_ADDED_FILES = new Set([
-  "lib64/android.hardware.graphics.allocator-V2-ndk.so",
   "lib64/android.hardware.graphics.common-V6-ndk.so",
   "lib64/libmtk_mali_user.so",
   "lib64/libr54shim.so",
@@ -64,8 +67,8 @@ export interface R54PackOptions {
   erofsCompression: ErofsCompressor;
   erofsLevel: number | null;
   timestamp: number | null;
-  removeLibladder: boolean;
   applySelinuxRules: boolean;
+  applyEglYuvProps: boolean;
   enforceStockMaliProps: boolean;
   verifyChecksums: boolean;
 }
@@ -82,7 +85,6 @@ export interface R54PatchResult {
   overlaidCount: number;
   missingCount: number;
   verifiedCount: number;
-  removedDeprecated: boolean;
   seLinuxRulesAdded: number;
   propsMerged: number;
 }
@@ -171,10 +173,16 @@ async function appendFileContextsRules(
   return additions.length;
 }
 
+function resolveActiveManifestPath(r54Root: string): string {
+  const deltaPath = path.join(r54Root, R54_DELTA_MANIFEST_NAME);
+  if (fs.existsSync(deltaPath)) return deltaPath;
+  return path.join(r54Root, R54_MANIFEST_NAME);
+}
+
 export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
   const r54Root = getR54Root(repoRoot);
   const vendorDir = path.join(r54Root, "vendor");
-  const manifestPath = path.join(r54Root, R54_MANIFEST_NAME);
+  const manifestPath = resolveActiveManifestPath(r54Root);
   const metadataPath = path.join(r54Root, "payload-metadata.json");
   const shaPath = path.join(r54Root, "SHA256SUMS.txt");
   const fcAddPath = path.join(r54Root, "file_contexts.add");
@@ -219,6 +227,15 @@ export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
     fileContextsRules = parseFileContextsAdd(await fsp.readFile(fcAddPath, "utf-8"));
   }
 
+  const yuvPropPath = path.join(r54Root, R54_YUV_PROP_FILE);
+  let yuvProps: Array<{ key: string; value: string }> = [];
+  if (fs.existsSync(yuvPropPath)) {
+    yuvProps = parseProp(await fsp.readFile(yuvPropPath, "utf-8")).map(([key, value]) => ({
+      key,
+      value,
+    }));
+  }
+
   const binDir = getLinuxBinDir(repoRoot);
   const toolNames = ["extract.erofs", "mkfs.erofs", "simg2img", "img2simg", "mke2fs", "e2fsdroid"];
   const tools = toolNames.map((name) => ({
@@ -227,11 +244,25 @@ export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
   }));
   tools.push({ name: "debugfs", present: findDebugfs() !== null });
 
+  const isDelta = path.basename(manifestPath) === R54_DELTA_MANIFEST_NAME;
+  const deltaInfo = (metadata?.delta_payload ?? null) as Record<string, unknown> | null;
+  const excludedUnchangedCount =
+    typeof deltaInfo?.excluded_unchanged_library_count === "number"
+      ? deltaInfo.excluded_unchanged_library_count
+      : 0;
+
   return {
     sourceRepo: R54_REPO_URL,
     releaseTag: R54_RELEASE_TAG,
     selinuxContext: R54_SELINUX_CONTEXT,
-    deprecatedLib: R54_DEPRECATED_LIB,
+    packagingMode:
+      typeof metadata?.packaging_mode === "string"
+        ? metadata.packaging_mode
+        : isDelta
+          ? "delta-only (added & modified vs r38p1)"
+          : "full",
+    manifestFile: path.basename(manifestPath),
+    excludedUnchangedCount,
     metadata,
     sha256,
     files,
@@ -240,6 +271,8 @@ export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
     addedCount: files.filter((f) => f.change === "added").length,
     modifiedCount: files.filter((f) => f.change === "modified").length,
     fileContextsRules,
+    yuvProps,
+    yuvPropsCount: yuvProps.length,
     tools,
   };
 }
@@ -247,22 +280,22 @@ export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
 export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "r54_sync_"));
   try {
-    const [zipRes, shaRes, manifestRes, fcRes, metaRes] = await Promise.all([
-      fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}`, { redirect: "follow" }),
-      fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}.sha256`, { redirect: "follow" }),
-      fetch(`${R54_RELEASE_BASE}/${R54_MANIFEST_NAME}`, { redirect: "follow" }),
-      fetch(`${R54_RELEASE_BASE}/file_contexts.add`, { redirect: "follow" }),
-      fetch(`${R54_RELEASE_BASE}/payload-metadata.json`, { redirect: "follow" }),
-    ]);
+    const [zipRes, shaRes, manifestRes, deltaManifestRes, fcRes, metaRes, yuvRes] =
+      await Promise.all([
+        fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}`, { redirect: "follow" }),
+        fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}.sha256`, { redirect: "follow" }),
+        fetch(`${R54_RELEASE_BASE}/${R54_MANIFEST_NAME}`, { redirect: "follow" }),
+        fetch(`${R54_RAW_BASE}/${R54_DELTA_MANIFEST_NAME}`, { redirect: "follow" }),
+        fetch(`${R54_RELEASE_BASE}/file_contexts.add`, { redirect: "follow" }),
+        fetch(`${R54_RELEASE_BASE}/payload-metadata.json`, { redirect: "follow" }),
+        fetch(`${R54_RAW_BASE}/payload/egl-yuv-buckets.prop`, { redirect: "follow" }),
+      ]);
 
     if (!zipRes.ok) {
       throw new PatchError(`Failed to download ${R54_ZIP_NAME} (HTTP ${zipRes.status})`);
     }
     if (!shaRes.ok) {
       throw new PatchError(`Failed to download ${R54_ZIP_NAME}.sha256 (HTTP ${shaRes.status})`);
-    }
-    if (!manifestRes.ok) {
-      throw new PatchError(`Failed to download ${R54_MANIFEST_NAME} (HTTP ${manifestRes.status})`);
     }
 
     const zipBuf = Buffer.from(await zipRes.arrayBuffer());
@@ -279,12 +312,6 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
       );
     }
 
-    const manifestText = await manifestRes.text();
-    const entries = parseR54Manifest(manifestText);
-    if (entries.length === 0) {
-      throw new PatchError(`Parsed 0 entries from ${R54_MANIFEST_NAME}.`);
-    }
-
     const zipPath = path.join(tmpDir, R54_ZIP_NAME);
     const extractDir = path.join(tmpDir, "extracted");
     const stagedVendorDir = path.join(tmpDir, "vendor");
@@ -293,6 +320,27 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
     await fsp.mkdir(stagedVendorDir, { recursive: true });
 
     await runCmd("unzip", ["-o", zipPath, "-d", extractDir], () => {});
+
+    // Prefer the manifest bundled inside the zip (matches delta-only or full packaging),
+    // falling back to the raw delta manifest or release full manifest.
+    const zipSumsPath = path.join(extractDir, "SHA256SUMS.txt");
+    let deltaManifestText = "";
+    if (fs.existsSync(zipSumsPath)) {
+      deltaManifestText = await fsp.readFile(zipSumsPath, "utf-8");
+    } else if (deltaManifestRes.ok) {
+      deltaManifestText = await deltaManifestRes.text();
+    } else if (manifestRes.ok) {
+      deltaManifestText = await manifestRes.text();
+    } else {
+      throw new PatchError(
+        `Could not locate SHA256SUMS.txt inside ${R54_ZIP_NAME} or fetch manifest.`,
+      );
+    }
+
+    const entries = parseR54Manifest(deltaManifestText);
+    if (entries.length === 0) {
+      throw new PatchError(`Parsed 0 entries from r54p1 delta manifest.`);
+    }
 
     // Release zip places libraries under system/vendor/lib64/...
     const candidateRoots = [
@@ -340,7 +388,10 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
     await fsp.rm(targetVendor, { recursive: true, force: true });
     await fsp.cp(stagedVendorDir, targetVendor, { recursive: true });
 
-    await fsp.writeFile(path.join(r54Root, R54_MANIFEST_NAME), manifestText, "utf-8");
+    await fsp.writeFile(path.join(r54Root, R54_DELTA_MANIFEST_NAME), deltaManifestText, "utf-8");
+    if (manifestRes.ok) {
+      await fsp.writeFile(path.join(r54Root, R54_MANIFEST_NAME), await manifestRes.text(), "utf-8");
+    }
     await fsp.writeFile(path.join(r54Root, "SHA256SUMS.txt"), shaText, "utf-8");
 
     if (fcRes.ok) {
@@ -361,6 +412,13 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
     const modulePropSrc = path.join(extractDir, "module.prop");
     if (fs.existsSync(modulePropSrc)) {
       await fsp.copyFile(modulePropSrc, path.join(r54Root, "module.prop"));
+    }
+
+    const systemPropSrc = path.join(extractDir, R54_YUV_PROP_FILE);
+    if (fs.existsSync(systemPropSrc)) {
+      await fsp.copyFile(systemPropSrc, path.join(r54Root, R54_YUV_PROP_FILE));
+    } else if (yuvRes.ok) {
+      await fsp.writeFile(path.join(r54Root, R54_YUV_PROP_FILE), await yuvRes.text(), "utf-8");
     }
 
     return await getR54PayloadStatus(repoRoot);
@@ -384,7 +442,7 @@ export async function patchR54Image(params: {
 
   const r54Root = getR54Root(repoRoot);
   const payloadVendor = path.join(r54Root, "vendor");
-  const manifestPath = path.join(r54Root, R54_MANIFEST_NAME);
+  const manifestPath = resolveActiveManifestPath(r54Root);
   const fcAddPath = path.join(r54Root, "file_contexts.add");
 
   if (!fs.existsSync(manifestPath) || !fs.existsSync(payloadVendor)) {
@@ -403,7 +461,7 @@ export async function patchR54Image(params: {
   log(`payload: Mali-G57 r54p1 (${R54_REPO_URL} @ ${R54_RELEASE_TAG})`);
   log(`manifest entries: ${entries.length} library arm64-v8a`);
   log(
-    `options: removeLibladder=${pack.removeLibladder}, applySelinuxRules=${pack.applySelinuxRules}, enforceStockMaliProps=${pack.enforceStockMaliProps}, verifyChecksums=${pack.verifyChecksums}`,
+    `options: applySelinuxRules=${pack.applySelinuxRules}, applyEglYuvProps=${pack.applyEglYuvProps}, enforceStockMaliProps=${pack.enforceStockMaliProps}, verifyChecksums=${pack.verifyChecksums}`,
   );
   log(`input: ${inputName}`);
   log(`  size: ${info.size.toLocaleString()} bytes`);
@@ -513,7 +571,7 @@ export async function patchR54Image(params: {
     if (fsConfig) log(`  fs_config: ${path.basename(fsConfig)}`);
     if (fileContexts) log(`  file_contexts: ${path.basename(fileContexts)}`);
 
-    onProgress?.(46, "Overlaying Mali r54p1 libraries (41 lib64)");
+    onProgress?.(46, `Overlaying Mali r54p1 libraries (${entries.length} lib64)`);
     log("[3/6] overlaying Mali-G57 r54p1 arm64-v8a libraries");
 
     const copied: string[] = [];
@@ -524,9 +582,9 @@ export async function patchR54Image(params: {
       const src = path.join(payloadVendor, entry.relPath);
       const dst = path.join(vendorRoot, entry.relPath);
       if (!fs.existsSync(src)) {
-        log(`  WARNING: payload file missing, skipping: ${entry.relPath}`);
-        missing.push(entry.relPath);
-        continue;
+        throw new PatchError(
+          `Library payload r54p1 tidak ditemukan: ${entry.relPath}. Klik 'Sync dari GitHub' terlebih dahulu.`,
+        );
       }
       if (pack.verifyChecksums) {
         const actual = await sha256File(src);
@@ -543,18 +601,6 @@ export async function patchR54Image(params: {
       const tag = entry.change === "added" ? " [NEW]" : entry.change === "modified" ? " [MOD]" : "";
       log(`  overlay${tag}: ${entry.relPath} (${st.size.toLocaleString()} bytes)`);
       copied.push(entry.relPath);
-    }
-
-    let removedDeprecated = false;
-    if (pack.removeLibladder) {
-      const deprecatedPath = path.join(vendorRoot, R54_DEPRECATED_LIB);
-      if (fs.existsSync(deprecatedPath)) {
-        await fsp.rm(deprecatedPath, { force: true });
-        removedDeprecated = true;
-        log(`  removed deprecated r38p1 library: ${R54_DEPRECATED_LIB}`);
-      } else {
-        log(`  deprecated library not present (skipping): ${R54_DEPRECATED_LIB}`);
-      }
     }
 
     if (fsConfig && copied.length > 0) {
@@ -578,7 +624,23 @@ export async function patchR54Image(params: {
     }
 
     const buildPropPath = path.join(vendorRoot, "build.prop");
-    const propsToMerge = pack.enforceStockMaliProps ? STOCK_MALI_PROPS : [];
+    const propMap = new Map<string, string>();
+    if (pack.applyEglYuvProps) {
+      const yuvPropPath = path.join(r54Root, R54_YUV_PROP_FILE);
+      if (fs.existsSync(yuvPropPath)) {
+        const yuvProps = parseProp(await fsp.readFile(yuvPropPath, "utf-8"));
+        for (const [k, v] of yuvProps) propMap.set(k, v);
+        log(`  loaded ${yuvProps.length} EGL YUV bucket prop(s) from ${R54_YUV_PROP_FILE}`);
+      } else {
+        log(`  NOTE: ${R54_YUV_PROP_FILE} not found in payload_r54/`);
+      }
+    } else {
+      log("  skipping EGL YUV bucket props (disabled by option)");
+    }
+    if (pack.enforceStockMaliProps) {
+      for (const [k, v] of STOCK_MALI_PROPS) propMap.set(k, v);
+    }
+    const propsToMerge = Array.from(propMap.entries());
     await mergeBuildProp(buildPropPath, propsToMerge, log);
 
     const outRaw = path.join(workdir, "vendor.r54p1.raw.img");
@@ -667,7 +729,6 @@ export async function patchR54Image(params: {
       overlaidCount: copied.length,
       missingCount: missing.length,
       verifiedCount,
-      removedDeprecated,
       seLinuxRulesAdded,
       propsMerged: propsToMerge.length,
     };
@@ -686,7 +747,6 @@ export async function patchR54Image(params: {
         overlaid_files: result.overlaidCount,
         missing_files: result.missingCount,
         verified_sha256: result.verifiedCount,
-        removed_libladder: result.removedDeprecated,
         selinux_rules_added: result.seLinuxRulesAdded,
         props_merged: result.propsMerged,
       })}`,

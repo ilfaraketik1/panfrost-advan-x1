@@ -185,7 +185,7 @@ private fun PatcherScreen(
     var loaderMode by remember { mutableStateOf(Patcher.LoaderMode.SIDE_BY_SIDE) }
 
     // R54 options
-    var removeLibladder by remember { mutableStateOf(true) }
+    var applyEglYuvProps by remember { mutableStateOf(true) }
     var applySelinuxRules by remember { mutableStateOf(true) }
     var verifyChecksums by remember { mutableStateOf(true) }
     var enforceStockMaliProps by remember { mutableStateOf(false) }
@@ -402,10 +402,10 @@ private fun PatcherScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     OptionCheckbox(
-                        label = "Hapus lib64/libladder.so (deprecated r38p1)",
-                        checked = removeLibladder,
+                        label = "Tambahkan 12 YUV bucket EGL ke vendor/build.prop",
+                        checked = applyEglYuvProps,
                         enabled = !busy,
-                        onCheckedChange = { removeLibladder = it },
+                        onCheckedChange = { applyEglYuvProps = it },
                     )
                     OptionCheckbox(
                         label = "Tambahkan 3 aturan SELinux file_contexts.add",
@@ -414,7 +414,7 @@ private fun PatcherScreen(
                         onCheckedChange = { applySelinuxRules = it },
                     )
                     OptionCheckbox(
-                        label = "Verifikasi SHA-256 seluruh 41 library",
+                        label = "Verifikasi SHA-256 seluruh 6 library delta",
                         checked = verifyChecksums,
                         enabled = !busy,
                         onCheckedChange = { verifyChecksums = it },
@@ -572,8 +572,8 @@ private fun PatcherScreen(
                                     erofsCompression = compressionAlgo,
                                     erofsLevel = lvl,
                                     timestamp = ts,
-                                    removeLibladder = removeLibladder,
                                     applySelinuxRules = applySelinuxRules,
+                                    applyEglYuvProps = applyEglYuvProps,
                                     verifyChecksums = verifyChecksums,
                                     enforceStockMaliProps = enforceStockMaliProps,
                                 )
