@@ -5,18 +5,23 @@ import os from "node:os";
 import path from "node:path";
 import {
   type ErofsCompressor,
+  type ErofsSuperblock,
   type LogFn,
   PatchError,
   REPO_ROOT,
+  buildStockSafeErofsArgs,
+  compareErofsSuperblocks,
   detectImage,
   ensureFsConfigEntries,
-  erofsCompressArg,
   findDebugfs,
+  formatErofsSuperblock,
   getDirSize,
   getLinuxBinDir,
+  logExtractFsOptions,
   mergeBuildProp,
   normalizeVendorLayout,
   parseProp,
+  readErofsSuperblock,
   resolveBin,
   runCmd,
 } from "./patcher.ts";
@@ -520,9 +525,15 @@ export async function patchR54Image(params: {
 
     onProgress?.(26, `Unpacking ${info.fs.toUpperCase()} image`);
     log(`[2/6] unpacking ${info.fs} image`);
+    let stockErofs: ErofsSuperblock | null = null;
     if (info.fs === "erofs") {
+      stockErofs = await readErofsSuperblock(rawImage);
+      if (stockErofs) {
+        for (const line of formatErofsSuperblock("stock", stockErofs)) log(line);
+      }
       const extractBin = await resolveBin("extract.erofs", repoRoot);
       await runCmd(extractBin, ["-i", rawImage, "-x", "-f", "-s", "-o", unpackDir], log);
+      await logExtractFsOptions(unpackDir, log);
     } else {
       const debugfsBin = findDebugfs();
       if (!debugfsBin) {
@@ -675,26 +686,23 @@ export async function patchR54Image(params: {
 
     if (info.fs === "erofs") {
       const mkfsBin = await resolveBin("mkfs.erofs", repoRoot);
-      const zArg = erofsCompressArg(pack);
-      const args: string[] = [];
-      if (zArg !== null) {
-        args.push(`-z${zArg}`);
-        if (pack.legacyCompress) {
-          args.push("-Elegacy-compress");
-        }
-      }
-      args.push("--mount-point=/vendor", `-U${fsUuid}`);
-      if (pack.timestamp !== null) {
-        args.push(`-T${Math.floor(pack.timestamp)}`);
-      }
-      if (fsConfig && fs.existsSync(fsConfig)) {
-        args.push(`--fs-config-file=${fsConfig}`);
-      }
-      if (fileContexts && fs.existsSync(fileContexts)) {
-        args.push(`--file-contexts=${fileContexts}`);
-      }
-      args.push(outRaw, vendorRoot);
+      const args = buildStockSafeErofsArgs({
+        stock: stockErofs,
+        pack,
+        fallbackUuid: fsUuid,
+        fsConfig,
+        fileContexts,
+        outRaw,
+        vendorRoot,
+        log,
+      });
       await runCmd(mkfsBin, args, log);
+      const repackedErofs = await readErofsSuperblock(outRaw);
+      if (stockErofs && repackedErofs) {
+        compareErofsSuperblocks(stockErofs, repackedErofs, log);
+      } else if (repackedErofs) {
+        for (const line of formatErofsSuperblock("repacked", repackedErofs)) log(line);
+      }
     } else {
       const srcSize = await getDirSize(vendorRoot);
       const target = Math.max(Math.floor(srcSize * 1.1), 32 * 1024 * 1024);

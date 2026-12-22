@@ -96,6 +96,11 @@ class R54Patcher(private val context: Context) {
                 )
             }
 
+            val stockErofs = ErofsInspector.read(inputFile)
+            if (stockErofs != null) {
+                for (line in ErofsInspector.format("stock", stockErofs)) log(line)
+            }
+
             val unpackDir = File(workdir, "vendor_unpacked").apply { mkdirs() }
             log("[1/5] Membongkar EROFS image")
             runTool(
@@ -103,6 +108,7 @@ class R54Patcher(private val context: Context) {
                 listOf("-i", inputFile.absolutePath, "-x", "-f", "-s", "-o", unpackDir.absolutePath),
                 log,
             )
+            ErofsInspector.logExtractFsOptions(unpackDir, log)
 
             val layout = locateAndNormalizeVendorLayout(unpackDir, "vendor", log)
             log("  vendor_root: ${layout.vendorRoot.name}")
@@ -182,27 +188,26 @@ class R54Patcher(private val context: Context) {
                 else -> zArg
             }
             log("[4/5] Melakukan repack EROFS ($modeDesc)")
-            val mkfsArgs = mutableListOf<String>()
-            if (zArg != null) {
-                mkfsArgs.add("-z$zArg")
-                if (options.legacyCompress) {
-                    mkfsArgs.add("-Elegacy-compress")
-                }
-            }
-            mkfsArgs.add("--mount-point=/vendor")
-            mkfsArgs.add("-U${UUID.randomUUID()}")
-            if (options.timestamp != null) {
-                mkfsArgs.add("-T${options.timestamp}")
-            }
-            if (layout.fsConfig != null && layout.fsConfig.exists()) {
-                mkfsArgs.add("--fs-config-file=${layout.fsConfig.absolutePath}")
-            }
-            if (layout.fileContexts != null && layout.fileContexts.exists()) {
-                mkfsArgs.add("--file-contexts=${layout.fileContexts.absolutePath}")
-            }
-            mkfsArgs.add(outRaw.absolutePath)
-            mkfsArgs.add(layout.vendorRoot.absolutePath)
+            val mkfsArgs = ErofsInspector.buildStockSafeArgs(
+                stock = stockErofs,
+                compression = options.erofsCompression,
+                zArg = zArg,
+                legacyCompress = options.legacyCompress,
+                timestamp = options.timestamp,
+                fallbackUuid = UUID.randomUUID().toString(),
+                fsConfig = layout.fsConfig,
+                fileContexts = layout.fileContexts,
+                outRaw = outRaw,
+                vendorRoot = layout.vendorRoot,
+                log = log,
+            )
             runTool("libmkfs_erofs.so", mkfsArgs, log)
+            val repackedErofs = ErofsInspector.read(outRaw)
+            if (stockErofs != null && repackedErofs != null) {
+                ErofsInspector.compare(stockErofs, repackedErofs, log)
+            } else if (repackedErofs != null) {
+                for (line in ErofsInspector.format("repacked", repackedErofs)) log(line)
+            }
 
             log("[5/5] Menyimpan hasil ke lokasi output")
             copyFileToUri(outRaw, outputUri)

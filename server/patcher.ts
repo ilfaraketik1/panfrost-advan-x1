@@ -95,6 +95,333 @@ export function getLoaderModeProps(mode: LoaderMode): Array<[string, string]> {
   return [];
 }
 
+export const EROFS_COMPAT_FLAGS: Array<[number, string]> = [
+  [0x0001, "SB_CHKSUM"],
+  [0x0002, "MTIME"],
+  [0x0004, "XATTR_FILTER"],
+];
+
+// Official Linux/erofs-utils on-disk feature_incompat bits (0x0002 is shared by COMPR_CFGS and BIG_PCLUSTER).
+export const EROFS_INCOMPAT_ZERO_PADDING = 0x0001;
+export const EROFS_INCOMPAT_COMPR_CFGS = 0x0002;
+export const EROFS_INCOMPAT_CHUNKED_FILE = 0x0004;
+export const EROFS_INCOMPAT_DEVICE_TABLE = 0x0008;
+export const EROFS_INCOMPAT_ZTAILPACKING = 0x0010;
+export const EROFS_INCOMPAT_FRAGMENTS = 0x0020;
+export const EROFS_INCOMPAT_DEDUPE = 0x0040;
+export const EROFS_INCOMPAT_XATTR_PREFIXES = 0x0080;
+export const EROFS_INCOMPAT_48BIT = 0x0100;
+
+export const EROFS_INCOMPAT_FLAGS: Array<[number, string]> = [
+  [EROFS_INCOMPAT_ZERO_PADDING, "ZERO_PADDING"],
+  [EROFS_INCOMPAT_COMPR_CFGS, "COMPR_CFGS/BIG_PCLUSTER"],
+  [EROFS_INCOMPAT_CHUNKED_FILE, "CHUNKED_FILE"],
+  [EROFS_INCOMPAT_DEVICE_TABLE, "DEVICE_TABLE"],
+  [EROFS_INCOMPAT_ZTAILPACKING, "ZTAILPACKING"],
+  [EROFS_INCOMPAT_FRAGMENTS, "FRAGMENTS"],
+  [EROFS_INCOMPAT_DEDUPE, "DEDUPE"],
+  [EROFS_INCOMPAT_XATTR_PREFIXES, "XATTR_PREFIXES"],
+  [EROFS_INCOMPAT_48BIT, "48BIT"],
+];
+
+const EROFS_ALGS: Array<[number, string]> = [
+  [0x0001, "lz4"],
+  [0x0002, "lzma"],
+  [0x0004, "deflate"],
+  [0x0008, "zstd"],
+];
+
+export interface ErofsSuperblock {
+  magic: number;
+  checksum: number;
+  featureCompat: number;
+  featureCompatNames: string[];
+  blkszbits: number;
+  blockSize: number;
+  sbExtslots: number;
+  rootNid: number;
+  inos: number;
+  buildTime: number;
+  blocks: number;
+  uuid: string;
+  volumeName: string;
+  featureIncompat: number;
+  featureIncompatNames: string[];
+  lz4MaxDistance: number | null;
+  availableComprAlgs: number;
+  comprAlgNames: string[];
+  maxPclusterBlks: number;
+  clusterSize: number;
+  hasCompression: boolean;
+}
+
+function decodeFlags(mask: number, table: Array<[number, string]>): string[] {
+  const names: string[] = [];
+  let known = 0;
+  for (const [bit, name] of table) {
+    known |= bit;
+    if ((mask & bit) !== 0) names.push(name);
+  }
+  const unknown = mask & ~known;
+  if (unknown !== 0) {
+    names.push(`UNKNOWN(0x${unknown.toString(16)})`);
+  }
+  return names;
+}
+
+function formatUuidBytes(bytes: Buffer): string {
+  const hex = bytes.toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+export async function readErofsSuperblock(imagePath: string): Promise<ErofsSuperblock | null> {
+  const fh = await fsp.open(imagePath, "r");
+  try {
+    const sb = Buffer.alloc(128);
+    const { bytesRead } = await fh.read(sb, 0, 128, EROFS_MAGIC_OFFSET);
+    if (bytesRead < 86) return null;
+
+    const magic = sb.readUInt32LE(0);
+    if (magic !== 0xe0f5e1e2) return null;
+
+    const checksum = sb.readUInt32LE(4);
+    const featureCompat = sb.readUInt32LE(8);
+    const blkszbits = sb.readUInt8(12);
+    const blockSize = 1 << blkszbits;
+    const sbExtslots = sb.readUInt8(13);
+    const rootNid = sb.readUInt16LE(14);
+    const inos = Number(sb.readBigUInt64LE(16));
+    const buildTime = Number(sb.readBigUInt64LE(24));
+    const blocks = sb.readUInt32LE(36);
+    const uuid = formatUuidBytes(sb.subarray(48, 64));
+    const volRaw = sb.subarray(64, 80);
+    const nulIdx = volRaw.indexOf(0);
+    const volumeName = (nulIdx === -1 ? volRaw : volRaw.subarray(0, nulIdx)).toString("utf-8");
+    const featureIncompat = sb.readUInt32LE(80);
+    const u1 = sb.readUInt16LE(84);
+
+    let lz4MaxDistance: number | null = null;
+    let availableComprAlgs = 0;
+    let comprAlgNames: string[] = [];
+    let maxPclusterBlks = 1;
+    let hasCompression = false;
+
+    if ((featureIncompat & EROFS_INCOMPAT_COMPR_CFGS) !== 0) {
+      availableComprAlgs = u1;
+      comprAlgNames = decodeFlags(u1, EROFS_ALGS);
+      hasCompression = u1 !== 0;
+      if ((u1 & 0x0001) !== 0) {
+        const cfg = Buffer.alloc(16);
+        const cfgRead = await fh.read(cfg, 0, 16, EROFS_MAGIC_OFFSET + 128 + sbExtslots * 16);
+        if (cfgRead.bytesRead >= 6) {
+          const cfgSize = cfg.readUInt16LE(0);
+          if (cfgSize >= 4) {
+            lz4MaxDistance = cfg.readUInt16LE(2);
+            const pclusterBlks = cfg.readUInt16LE(4);
+            if (pclusterBlks > 0) {
+              maxPclusterBlks = pclusterBlks;
+            }
+          }
+        }
+      }
+    } else {
+      lz4MaxDistance = u1;
+      hasCompression = u1 > 0;
+      if (hasCompression) {
+        comprAlgNames = ["lz4/lz4hc (legacy header)"];
+      }
+    }
+
+    return {
+      magic,
+      checksum,
+      featureCompat,
+      featureCompatNames: decodeFlags(featureCompat, EROFS_COMPAT_FLAGS),
+      blkszbits,
+      blockSize,
+      sbExtslots,
+      rootNid,
+      inos,
+      buildTime,
+      blocks,
+      uuid,
+      volumeName,
+      featureIncompat,
+      featureIncompatNames: decodeFlags(featureIncompat, EROFS_INCOMPAT_FLAGS),
+      lz4MaxDistance,
+      availableComprAlgs,
+      comprAlgNames,
+      maxPclusterBlks,
+      clusterSize: maxPclusterBlks * blockSize,
+      hasCompression,
+    };
+  } finally {
+    await fh.close();
+  }
+}
+
+export function formatErofsSuperblock(label: string, sb: ErofsSuperblock): string[] {
+  const compatStr = sb.featureCompatNames.length > 0 ? sb.featureCompatNames.join(", ") : "none";
+  const incompatStr =
+    sb.featureIncompatNames.length > 0 ? sb.featureIncompatNames.join(", ") : "none";
+  const compStr = sb.hasCompression ? sb.comprAlgNames.join(", ") : "none (uncompressed)";
+  const distStr = sb.lz4MaxDistance !== null ? String(sb.lz4MaxDistance) : "n/a";
+  return [
+    `  [EROFS ${label}] block_size=${sb.blockSize} (blkszbits=${sb.blkszbits}), cluster_size=${sb.clusterSize} (${sb.maxPclusterBlks} blk)`,
+    `    compressor=${compStr}, lz4_max_distance=${distStr}`,
+    `    feature_compat=0x${sb.featureCompat.toString(16)} (${compatStr})`,
+    `    feature_incompat=0x${sb.featureIncompat.toString(16)} (${incompatStr})`,
+    `    uuid=${sb.uuid}, label=${sb.volumeName || "(empty)"}, build_time=${sb.buildTime}, blocks=${sb.blocks}`,
+  ];
+}
+
+export function compareErofsSuperblocks(
+  stock: ErofsSuperblock,
+  repacked: ErofsSuperblock,
+  log: LogFn,
+): void {
+  log("  [EROFS compare] stock vs repacked:");
+  for (const line of formatErofsSuperblock("stock", stock)) log(line);
+  for (const line of formatErofsSuperblock("repacked", repacked)) log(line);
+
+  if (stock.blockSize !== repacked.blockSize) {
+    log(
+      `  WARNING: block_size mismatch (stock=${stock.blockSize}, repacked=${repacked.blockSize})`,
+    );
+  }
+  if (repacked.clusterSize > repacked.blockSize) {
+    log(
+      `  WARNING: repacked uses BIG_PCLUSTER (cluster_size=${repacked.clusterSize} > block_size=${repacked.blockSize})`,
+    );
+  }
+
+  const extraIncompat = repacked.featureIncompat & ~stock.featureIncompat;
+  if (extraIncompat !== 0) {
+    const names = decodeFlags(extraIncompat, EROFS_INCOMPAT_FLAGS).join(", ");
+    log(
+      `  WARNING: repacked has extra feature_incompat not in stock: 0x${extraIncompat.toString(16)} (${names})`,
+    );
+    if ((extraIncompat & EROFS_INCOMPAT_ZERO_PADDING) !== 0) {
+      log(
+        "  NOTE: mkfs.erofs 1.8.10 always sets ZERO_PADDING (0x1) and has no flag to disable it. If kernel 5.10 still reports z_erofs_lz4_decompress -3, use compression 'none'.",
+      );
+    }
+  } else {
+    log("  OK: no extra feature_incompat flags added beyond stock");
+  }
+
+  const missingIncompat = stock.featureIncompat & ~repacked.featureIncompat;
+  if (missingIncompat !== 0) {
+    const names = decodeFlags(missingIncompat, EROFS_INCOMPAT_FLAGS).join(", ");
+    log(
+      `  INFO: omitted stock feature_incompat flag(s): 0x${missingIncompat.toString(16)} (${names})`,
+    );
+  }
+
+  const extraCompat = repacked.featureCompat & ~stock.featureCompat;
+  if (extraCompat !== 0) {
+    const names = decodeFlags(extraCompat, EROFS_COMPAT_FLAGS).join(", ");
+    log(`  INFO: extra feature_compat flag(s): 0x${extraCompat.toString(16)} (${names})`);
+  }
+
+  if (repacked.hasCompression && (repacked.featureIncompat & EROFS_INCOMPAT_ZERO_PADDING) !== 0) {
+    log(
+      "  INFO: if kernel 5.10.276 still logs 'z_erofs_lz4_decompress: failed to decompress -3', retry repack with compression='none'.",
+    );
+  }
+}
+
+export async function logExtractFsOptions(unpackDir: string, log: LogFn): Promise<void> {
+  const cfgDir = path.join(unpackDir, "config");
+  if (!fs.existsSync(cfgDir)) return;
+  for (const name of await fsp.readdir(cfgDir)) {
+    if (!name.endsWith("_fs_options")) continue;
+    const text = await fsp.readFile(path.join(cfgDir, name), "utf-8");
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (lines.length > 0) {
+      log(`  [stock ${name}]`);
+      for (const l of lines) log(`    ${l}`);
+    }
+  }
+}
+
+export function buildStockSafeErofsArgs(params: {
+  stock: ErofsSuperblock | null;
+  pack: Pick<PackOptions, "erofsCompression" | "erofsLevel" | "legacyCompress" | "timestamp">;
+  fallbackUuid: string;
+  fsConfig: string | null;
+  fileContexts: string | null;
+  outRaw: string;
+  vendorRoot: string;
+  log: LogFn;
+}): string[] {
+  const { stock, pack, fallbackUuid, fsConfig, fileContexts, outRaw, vendorRoot, log } = params;
+  const blockSize =
+    stock && stock.blockSize >= 512 && stock.blockSize <= 65536 ? stock.blockSize : 4096;
+
+  let zArg = erofsCompressArg(pack);
+  if (stock && !stock.hasCompression && zArg !== null) {
+    log(
+      `  stock EROFS is uncompressed (lz4_max_distance=0); overriding '${zArg}' -> 'none' to match stock`,
+    );
+    zArg = null;
+  }
+
+  const args: string[] = [];
+  if (zArg !== null) {
+    if (
+      (pack.erofsCompression === "lzma" ||
+        pack.erofsCompression === "deflate" ||
+        pack.erofsCompression === "zstd") &&
+      (!stock || (stock.featureIncompat & EROFS_INCOMPAT_COMPR_CFGS) === 0)
+    ) {
+      log(
+        `  WARNING: '${pack.erofsCompression}' enables COMPR_CFGS (0x2) which is not in stock superblock`,
+      );
+    }
+    args.push(`-z${zArg}`);
+    args.push(`-b${blockSize}`, `-C${blockSize}`);
+    if (stock && (stock.featureIncompat & EROFS_INCOMPAT_COMPR_CFGS) !== 0) {
+      log(
+        `  note: stock has COMPR_CFGS/BIG_PCLUSTER (0x2); forcing -C${blockSize} (no big pcluster)`,
+      );
+    }
+    if (pack.legacyCompress) {
+      args.push("-Elegacy-compress");
+    }
+  } else {
+    args.push(`-b${blockSize}`);
+  }
+
+  const uuid =
+    stock && stock.uuid && stock.uuid !== "00000000-0000-0000-0000-000000000000"
+      ? stock.uuid
+      : fallbackUuid;
+  args.push("--mount-point=/vendor", `-U${uuid}`);
+
+  if (stock && stock.volumeName && /^[\w.\- ]{1,15}$/.test(stock.volumeName)) {
+    args.push(`-L${stock.volumeName}`);
+  }
+
+  if (pack.timestamp !== null) {
+    args.push(`-T${Math.floor(pack.timestamp)}`);
+  } else if (stock && (stock.featureCompat & 0x0002) !== 0 && stock.buildTime > 0) {
+    args.push(`-T${stock.buildTime}`);
+  }
+
+  if (fsConfig && fs.existsSync(fsConfig)) {
+    args.push(`--fs-config-file=${fsConfig}`);
+  }
+  if (fileContexts && fs.existsSync(fileContexts)) {
+    args.push(`--file-contexts=${fileContexts}`);
+  }
+  args.push(outRaw, vendorRoot);
+  return args;
+}
+
 export function erofsCompressArg(
   pack: Pick<PackOptions, "erofsCompression" | "erofsLevel">,
 ): string | null {
@@ -707,9 +1034,15 @@ export async function patchImage(params: {
 
     onProgress?.(28, `Unpacking ${info.fs.toUpperCase()} image`);
     log(`[2/6] unpacking ${info.fs} image`);
+    let stockErofs: ErofsSuperblock | null = null;
     if (info.fs === "erofs") {
+      stockErofs = await readErofsSuperblock(rawImage);
+      if (stockErofs) {
+        for (const line of formatErofsSuperblock("stock", stockErofs)) log(line);
+      }
       const extractBin = await resolveBin("extract.erofs", repoRoot);
       await runCmd(extractBin, ["-i", rawImage, "-x", "-f", "-s", "-o", unpackDir], log);
+      await logExtractFsOptions(unpackDir, log);
     } else {
       const debugfsBin = findDebugfs();
       if (!debugfsBin) {
@@ -822,26 +1155,23 @@ export async function patchImage(params: {
 
     if (info.fs === "erofs") {
       const mkfsBin = await resolveBin("mkfs.erofs", repoRoot);
-      const zArg = erofsCompressArg(pack);
-      const args: string[] = [];
-      if (zArg !== null) {
-        args.push(`-z${zArg}`);
-        if (pack.legacyCompress) {
-          args.push("-Elegacy-compress");
-        }
-      }
-      args.push("--mount-point=/vendor", `-U${fsUuid}`);
-      if (pack.timestamp !== null) {
-        args.push(`-T${Math.floor(pack.timestamp)}`);
-      }
-      if (fsConfig && fs.existsSync(fsConfig)) {
-        args.push(`--fs-config-file=${fsConfig}`);
-      }
-      if (fileContexts && fs.existsSync(fileContexts)) {
-        args.push(`--file-contexts=${fileContexts}`);
-      }
-      args.push(outRaw, vendorRoot);
+      const args = buildStockSafeErofsArgs({
+        stock: stockErofs,
+        pack,
+        fallbackUuid: fsUuid,
+        fsConfig,
+        fileContexts,
+        outRaw,
+        vendorRoot,
+        log,
+      });
       await runCmd(mkfsBin, args, log);
+      const repackedErofs = await readErofsSuperblock(outRaw);
+      if (stockErofs && repackedErofs) {
+        compareErofsSuperblocks(stockErofs, repackedErofs, log);
+      } else if (repackedErofs) {
+        for (const line of formatErofsSuperblock("repacked", repackedErofs)) log(line);
+      }
     } else {
       const srcSize = await getDirSize(vendorRoot);
       const target = Math.max(Math.floor(srcSize * 1.1), 32 * 1024 * 1024);

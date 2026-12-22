@@ -9,6 +9,9 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 
 /**
@@ -95,6 +98,11 @@ class Patcher(private val context: Context) {
                 )
             }
 
+            val stockErofs = ErofsInspector.read(inputFile)
+            if (stockErofs != null) {
+                for (line in ErofsInspector.format("stock", stockErofs)) log(line)
+            }
+
             val unpackDir = File(workdir, "vendor_unpacked").apply { mkdirs() }
             log("[1/5] Membongkar EROFS image")
             runTool(
@@ -102,6 +110,7 @@ class Patcher(private val context: Context) {
                 listOf("-i", inputFile.absolutePath, "-x", "-f", "-s", "-o", unpackDir.absolutePath),
                 log,
             )
+            ErofsInspector.logExtractFsOptions(unpackDir, log)
 
             val layout = locateAndNormalizeVendorLayout(unpackDir, "vendor", log)
             log("  vendor_root: ${layout.vendorRoot.name}")
@@ -156,27 +165,26 @@ class Patcher(private val context: Context) {
                 else -> zArg
             }
             log("[4/5] Melakukan repack EROFS ($modeDesc)")
-            val mkfsArgs = mutableListOf<String>()
-            if (zArg != null) {
-                mkfsArgs.add("-z$zArg")
-                if (pack.legacyCompress) {
-                    mkfsArgs.add("-Elegacy-compress")
-                }
-            }
-            mkfsArgs.add("--mount-point=/vendor")
-            mkfsArgs.add("-U${UUID.randomUUID()}")
-            if (pack.timestamp != null) {
-                mkfsArgs.add("-T${pack.timestamp}")
-            }
-            if (layout.fsConfig != null && layout.fsConfig.exists()) {
-                mkfsArgs.add("--fs-config-file=${layout.fsConfig.absolutePath}")
-            }
-            if (layout.fileContexts != null && layout.fileContexts.exists()) {
-                mkfsArgs.add("--file-contexts=${layout.fileContexts.absolutePath}")
-            }
-            mkfsArgs.add(outRaw.absolutePath)
-            mkfsArgs.add(layout.vendorRoot.absolutePath)
+            val mkfsArgs = ErofsInspector.buildStockSafeArgs(
+                stock = stockErofs,
+                compression = pack.erofsCompression,
+                zArg = zArg,
+                legacyCompress = pack.legacyCompress,
+                timestamp = pack.timestamp,
+                fallbackUuid = UUID.randomUUID().toString(),
+                fsConfig = layout.fsConfig,
+                fileContexts = layout.fileContexts,
+                outRaw = outRaw,
+                vendorRoot = layout.vendorRoot,
+                log = log,
+            )
             runTool("libmkfs_erofs.so", mkfsArgs, log)
+            val repackedErofs = ErofsInspector.read(outRaw)
+            if (stockErofs != null && repackedErofs != null) {
+                ErofsInspector.compare(stockErofs, repackedErofs, log)
+            } else if (repackedErofs != null) {
+                for (line in ErofsInspector.format("repacked", repackedErofs)) log(line)
+            }
 
             log("[5/5] Menyimpan hasil ke lokasi output")
             copyFileToUri(outRaw, outputUri)
@@ -569,3 +577,290 @@ private data class PatcherManifest(
     val system_prop_source: String,
     val build_prop_merge_strategy: String,
 )
+
+internal data class ErofsSuperblockInfo(
+    val magic: Int,
+    val featureCompat: Int,
+    val blkszbits: Int,
+    val blockSize: Int,
+    val sbExtslots: Int,
+    val buildTime: Long,
+    val blocks: Long,
+    val uuid: String,
+    val volumeName: String,
+    val featureIncompat: Int,
+    val lz4MaxDistance: Int?,
+    val availableComprAlgs: Int,
+    val maxPclusterBlks: Int,
+    val clusterSize: Int,
+    val hasCompression: Boolean,
+)
+
+internal object ErofsInspector {
+    private const val SB_OFFSET = 1024L
+    private const val EROFS_MAGIC = 0xe0f5e1e2.toInt()
+    private const val COMPAT_MTIME = 0x0002
+    private const val INCOMPAT_ZERO_PADDING = 0x0001
+    private const val INCOMPAT_COMPR_CFGS = 0x0002
+
+    private val COMPAT_FLAGS = listOf(
+        0x0001 to "SB_CHKSUM",
+        0x0002 to "MTIME",
+        0x0004 to "XATTR_FILTER",
+    )
+
+    private val INCOMPAT_FLAGS = listOf(
+        0x0001 to "ZERO_PADDING",
+        0x0002 to "COMPR_CFGS/BIG_PCLUSTER",
+        0x0004 to "CHUNKED_FILE",
+        0x0008 to "DEVICE_TABLE",
+        0x0010 to "ZTAILPACKING",
+        0x0020 to "FRAGMENTS",
+        0x0040 to "DEDUPE",
+        0x0080 to "XATTR_PREFIXES",
+        0x0100 to "48BIT",
+    )
+
+    private val ALGS = listOf(
+        0x0001 to "lz4",
+        0x0002 to "lzma",
+        0x0004 to "deflate",
+        0x0008 to "zstd",
+    )
+
+    private fun decodeFlags(mask: Int, table: List<Pair<Int, String>>): List<String> {
+        val out = mutableListOf<String>()
+        var known = 0
+        for ((bit, name) in table) {
+            known = known or bit
+            if ((mask and bit) != 0) out.add(name)
+        }
+        val unknown = mask and known.inv()
+        if (unknown != 0) out.add("UNKNOWN(0x${unknown.toString(16)})")
+        return out
+    }
+
+    private fun formatUuid(bytes: ByteArray, offset: Int): String {
+        val hex = (offset until offset + 16).joinToString("") { "%02x".format(bytes[it]) }
+        return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-" +
+            "${hex.substring(16, 20)}-${hex.substring(20, 32)}"
+    }
+
+    fun read(image: File): ErofsSuperblockInfo? {
+        return runCatching {
+            RandomAccessFile(image, "r").use { raf ->
+                if (raf.length() < SB_OFFSET + 86) return@use null
+                val sb = ByteArray(128)
+                raf.seek(SB_OFFSET)
+                val read = raf.read(sb)
+                if (read < 86) return@use null
+
+                val buf = ByteBuffer.wrap(sb).order(ByteOrder.LITTLE_ENDIAN)
+                val magic = buf.getInt(0)
+                if (magic != EROFS_MAGIC) return@use null
+
+                val featureCompat = buf.getInt(8)
+                val blkszbits = sb[12].toInt() and 0xff
+                val blockSize = 1 shl blkszbits
+                val sbExtslots = sb[13].toInt() and 0xff
+                val buildTime = buf.getLong(24)
+                val blocks = buf.getInt(36).toLong() and 0xffffffffL
+                val uuid = formatUuid(sb, 48)
+                val volEnd = (64 until 80).firstOrNull { sb[it] == 0.toByte() } ?: 80
+                val volumeName = String(sb, 64, volEnd - 64, Charsets.UTF_8)
+                val featureIncompat = buf.getInt(80)
+                val u1 = buf.getShort(84).toInt() and 0xffff
+
+                var lz4MaxDistance: Int? = null
+                var availableComprAlgs = 0
+                var maxPclusterBlks = 1
+                var hasCompression = false
+
+                if ((featureIncompat and INCOMPAT_COMPR_CFGS) != 0) {
+                    availableComprAlgs = u1
+                    hasCompression = u1 != 0
+                    if ((u1 and 0x0001) != 0) {
+                        val cfgOffset = SB_OFFSET + 128 + sbExtslots * 16
+                        if (raf.length() >= cfgOffset + 6) {
+                            val cfg = ByteArray(16)
+                            raf.seek(cfgOffset)
+                            val cfgRead = raf.read(cfg)
+                            if (cfgRead >= 6) {
+                                val cfgBuf = ByteBuffer.wrap(cfg).order(ByteOrder.LITTLE_ENDIAN)
+                                val cfgSize = cfgBuf.getShort(0).toInt() and 0xffff
+                                if (cfgSize >= 4) {
+                                    lz4MaxDistance = cfgBuf.getShort(2).toInt() and 0xffff
+                                    val pBlks = cfgBuf.getShort(4).toInt() and 0xffff
+                                    if (pBlks > 0) maxPclusterBlks = pBlks
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    lz4MaxDistance = u1
+                    hasCompression = u1 > 0
+                }
+
+                ErofsSuperblockInfo(
+                    magic = magic,
+                    featureCompat = featureCompat,
+                    blkszbits = blkszbits,
+                    blockSize = blockSize,
+                    sbExtslots = sbExtslots,
+                    buildTime = buildTime,
+                    blocks = blocks,
+                    uuid = uuid,
+                    volumeName = volumeName,
+                    featureIncompat = featureIncompat,
+                    lz4MaxDistance = lz4MaxDistance,
+                    availableComprAlgs = availableComprAlgs,
+                    maxPclusterBlks = maxPclusterBlks,
+                    clusterSize = maxPclusterBlks * blockSize,
+                    hasCompression = hasCompression,
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun format(label: String, sb: ErofsSuperblockInfo): List<String> {
+        val compat = decodeFlags(sb.featureCompat, COMPAT_FLAGS).ifEmpty { listOf("none") }.joinToString(", ")
+        val incompat = decodeFlags(sb.featureIncompat, INCOMPAT_FLAGS).ifEmpty { listOf("none") }.joinToString(", ")
+        val comp = when {
+            !sb.hasCompression -> "none (uncompressed)"
+            (sb.featureIncompat and INCOMPAT_COMPR_CFGS) != 0 ->
+                decodeFlags(sb.availableComprAlgs, ALGS).joinToString(", ")
+            else -> "lz4/lz4hc (legacy header)"
+        }
+        val dist = sb.lz4MaxDistance?.toString() ?: "n/a"
+        return listOf(
+            "  [EROFS $label] block_size=${sb.blockSize} (blkszbits=${sb.blkszbits}), cluster_size=${sb.clusterSize} (${sb.maxPclusterBlks} blk)",
+            "    compressor=$comp, lz4_max_distance=$dist",
+            "    feature_compat=0x${sb.featureCompat.toString(16)} ($compat)",
+            "    feature_incompat=0x${sb.featureIncompat.toString(16)} ($incompat)",
+            "    uuid=${sb.uuid}, label=${sb.volumeName.ifEmpty { "(empty)" }}, build_time=${sb.buildTime}, blocks=${sb.blocks}",
+        )
+    }
+
+    suspend fun logExtractFsOptions(unpackDir: File, log: suspend (String) -> Unit) {
+        val cfgDir = File(unpackDir, "config")
+        if (!cfgDir.isDirectory) return
+        for (f in cfgDir.listFiles().orEmpty()) {
+            if (!f.name.endsWith("_fs_options")) continue
+            val lines = f.readLines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isNotEmpty()) {
+                log("  [stock ${f.name}]")
+                for (ln in lines) log("    $ln")
+            }
+        }
+    }
+
+    suspend fun buildStockSafeArgs(
+        stock: ErofsSuperblockInfo?,
+        compression: String,
+        zArg: String?,
+        legacyCompress: Boolean,
+        timestamp: Long?,
+        fallbackUuid: String,
+        fsConfig: File?,
+        fileContexts: File?,
+        outRaw: File,
+        vendorRoot: File,
+        log: suspend (String) -> Unit,
+    ): List<String> {
+        val blockSize = if (stock != null && stock.blockSize in 512..65536) stock.blockSize else 4096
+        var effectiveZ = zArg
+        if (stock != null && !stock.hasCompression && effectiveZ != null) {
+            log("  stock EROFS tanpa kompresi (lz4_max_distance=0); override '$effectiveZ' -> 'none'")
+            effectiveZ = null
+        }
+
+        val args = mutableListOf<String>()
+        if (effectiveZ != null) {
+            if (compression in setOf("lzma", "deflate", "zstd") &&
+                (stock == null || (stock.featureIncompat and INCOMPAT_COMPR_CFGS) == 0)
+            ) {
+                log("  WARNING: '$compression' mengaktifkan COMPR_CFGS (0x2) yang tidak ada di stok")
+            }
+            args.add("-z$effectiveZ")
+            args.add("-b$blockSize")
+            args.add("-C$blockSize")
+            if (stock != null && (stock.featureIncompat and INCOMPAT_COMPR_CFGS) != 0) {
+                log("  note: stok memakai COMPR_CFGS/BIG_PCLUSTER (0x2); dipaksa -C$blockSize (tanpa big pcluster)")
+            }
+            if (legacyCompress) {
+                args.add("-Elegacy-compress")
+            }
+        } else {
+            args.add("-b$blockSize")
+        }
+
+        val uuid = if (stock != null && stock.uuid != "00000000-0000-0000-0000-000000000000") {
+            stock.uuid
+        } else {
+            fallbackUuid
+        }
+        args.add("--mount-point=/vendor")
+        args.add("-U$uuid")
+
+        if (stock != null && stock.volumeName.isNotEmpty() &&
+            stock.volumeName.length <= 15 &&
+            stock.volumeName.all { it.isLetterOrDigit() || it == '_' || it == '-' || it == '.' || it == ' ' }
+        ) {
+            args.add("-L${stock.volumeName}")
+        }
+
+        when {
+            timestamp != null -> args.add("-T$timestamp")
+            stock != null && (stock.featureCompat and COMPAT_MTIME) != 0 && stock.buildTime > 0L ->
+                args.add("-T${stock.buildTime}")
+        }
+
+        if (fsConfig != null && fsConfig.exists()) {
+            args.add("--fs-config-file=${fsConfig.absolutePath}")
+        }
+        if (fileContexts != null && fileContexts.exists()) {
+            args.add("--file-contexts=${fileContexts.absolutePath}")
+        }
+        args.add(outRaw.absolutePath)
+        args.add(vendorRoot.absolutePath)
+        return args
+    }
+
+    suspend fun compare(
+        stock: ErofsSuperblockInfo,
+        repacked: ErofsSuperblockInfo,
+        log: suspend (String) -> Unit,
+    ) {
+        log("  [EROFS compare] stock vs repacked:")
+        for (line in format("stock", stock)) log(line)
+        for (line in format("repacked", repacked)) log(line)
+
+        if (stock.blockSize != repacked.blockSize) {
+            log("  WARNING: block_size berbeda (stock=${stock.blockSize}, repacked=${repacked.blockSize})")
+        }
+        if (repacked.clusterSize > repacked.blockSize) {
+            log("  WARNING: repacked memakai BIG_PCLUSTER (cluster_size=${repacked.clusterSize} > block_size=${repacked.blockSize})")
+        }
+
+        val extraIncompat = repacked.featureIncompat and stock.featureIncompat.inv()
+        if (extraIncompat != 0) {
+            val names = decodeFlags(extraIncompat, INCOMPAT_FLAGS).joinToString(", ")
+            log("  WARNING: feature_incompat tambahan di hasil repack: 0x${extraIncompat.toString(16)} ($names)")
+            if ((extraIncompat and INCOMPAT_ZERO_PADDING) != 0) {
+                log("  NOTE: mkfs.erofs 1.8.10 selalu menyalakan ZERO_PADDING (0x1). Jika kernel 5.10 masih error z_erofs_lz4_decompress -3, pilih kompresi 'none'.")
+            }
+        } else {
+            log("  OK: tidak ada feature_incompat tambahan di luar stok")
+        }
+
+        val missingIncompat = stock.featureIncompat and repacked.featureIncompat.inv()
+        if (missingIncompat != 0) {
+            val names = decodeFlags(missingIncompat, INCOMPAT_FLAGS).joinToString(", ")
+            log("  INFO: fitur stok dilepas: 0x${missingIncompat.toString(16)} ($names)")
+        }
+
+        if (repacked.hasCompression && (repacked.featureIncompat and INCOMPAT_ZERO_PADDING) != 0) {
+            log("  INFO: jika kernel 5.10.276 masih memicu 'z_erofs_lz4_decompress: failed to decompress -3', ulangi repack dengan kompresi 'none'.")
+        }
+    }
+}

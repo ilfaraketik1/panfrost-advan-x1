@@ -10,6 +10,6 @@
   "selinux_context": "u:object_r:same_process_hal_file:s0",
   "vendor_mount": "erofs read-only (systemless overlay required)",
   "tag": "advan-x1-latest",
-  "source_run_id": "50763739148",
+  "source_run_id": "51108866107",
   "repository": "ilfaraketik1/mesa-advan-x1"
 }

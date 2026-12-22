@@ -596,8 +596,14 @@ export default function R54PatcherPage() {
                 Mode kompatibel kernel 5.10 (<code className="font-mono">-Elegacy-compress</code>)
               </span>
               <span className="block text-muted">
-                Disarankan untuk Advan X1 (kernel 5.10.276) guna mencegah error{" "}
-                <code className="font-mono">z_erofs_lz4_decompress: failed to decompress -3</code>.
+                Repack otomatis menyamakan <code className="font-mono">block_size</code>,{" "}
+                <code className="font-mono">UUID</code>, tanpa{" "}
+                <code className="font-mono">BIG_PCLUSTER</code>/fitur ekstra di luar stok, dan
+                menampilkan perbandingan superblock di log. Jika kernel 5.10.276 masih mencatat{" "}
+                <code className="font-mono">z_erofs_lz4_decompress: failed to decompress -3</code>{" "}
+                (karena <code className="font-mono">mkfs.erofs 1.8.10</code> memaksa{" "}
+                <code className="font-mono">ZERO_PADDING</code>), pilih{" "}
+                <code className="font-mono">none (tanpa kompresi)</code>.
               </span>
             </span>
           </label>
