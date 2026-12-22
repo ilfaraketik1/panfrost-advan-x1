@@ -280,16 +280,27 @@ export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
 export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
   const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "r54_sync_"));
   try {
-    const [zipRes, shaRes, manifestRes, deltaManifestRes, fcRes, metaRes, yuvRes] =
-      await Promise.all([
-        fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}`, { redirect: "follow" }),
-        fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}.sha256`, { redirect: "follow" }),
-        fetch(`${R54_RELEASE_BASE}/${R54_MANIFEST_NAME}`, { redirect: "follow" }),
-        fetch(`${R54_RAW_BASE}/${R54_DELTA_MANIFEST_NAME}`, { redirect: "follow" }),
-        fetch(`${R54_RELEASE_BASE}/file_contexts.add`, { redirect: "follow" }),
-        fetch(`${R54_RELEASE_BASE}/payload-metadata.json`, { redirect: "follow" }),
-        fetch(`${R54_RAW_BASE}/payload/egl-yuv-buckets.prop`, { redirect: "follow" }),
-      ]);
+    const [
+      zipRes,
+      shaRes,
+      manifestRes,
+      deltaManifestRes,
+      fcRawRes,
+      fcReleaseRes,
+      metaRawRes,
+      metaReleaseRes,
+      yuvRes,
+    ] = await Promise.all([
+      fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}.sha256`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/${R54_MANIFEST_NAME}`, { redirect: "follow" }),
+      fetch(`${R54_RAW_BASE}/${R54_DELTA_MANIFEST_NAME}`, { redirect: "follow" }),
+      fetch(`${R54_RAW_BASE}/payload/file_contexts.add`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/file_contexts.add`, { redirect: "follow" }),
+      fetch(`${R54_RAW_BASE}/payload/payload-metadata.json`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/payload-metadata.json`, { redirect: "follow" }),
+      fetch(`${R54_RAW_BASE}/payload/egl-yuv-buckets.prop`, { redirect: "follow" }),
+    ]);
 
     if (!zipRes.ok) {
       throw new PatchError(`Failed to download ${R54_ZIP_NAME} (HTTP ${zipRes.status})`);
@@ -394,8 +405,16 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
     }
     await fsp.writeFile(path.join(r54Root, "SHA256SUMS.txt"), shaText, "utf-8");
 
-    if (fcRes.ok) {
-      await fsp.writeFile(path.join(r54Root, "file_contexts.add"), await fcRes.text(), "utf-8");
+    // Prefer main branch payload/file_contexts.add (latest SELinux rules), falling back
+    // to the release asset or the copy bundled inside the zip archive.
+    if (fcRawRes.ok) {
+      await fsp.writeFile(path.join(r54Root, "file_contexts.add"), await fcRawRes.text(), "utf-8");
+    } else if (fcReleaseRes.ok) {
+      await fsp.writeFile(
+        path.join(r54Root, "file_contexts.add"),
+        await fcReleaseRes.text(),
+        "utf-8",
+      );
     } else if (fs.existsSync(path.join(extractDir, "file_contexts.add"))) {
       await fsp.copyFile(
         path.join(extractDir, "file_contexts.add"),
@@ -403,15 +422,18 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
       );
     }
 
+    const metaRes = metaRawRes.ok ? metaRawRes : metaReleaseRes;
     if (metaRes.ok) {
       const metaText = await metaRes.text();
       JSON.parse(metaText);
       await fsp.writeFile(path.join(r54Root, "payload-metadata.json"), metaText, "utf-8");
     }
 
-    const modulePropSrc = path.join(extractDir, "module.prop");
-    if (fs.existsSync(modulePropSrc)) {
-      await fsp.copyFile(modulePropSrc, path.join(r54Root, "module.prop"));
+    for (const helper of ["module.prop", "customize.sh", "post-fs-data.sh"]) {
+      const helperSrc = path.join(extractDir, helper);
+      if (fs.existsSync(helperSrc)) {
+        await fsp.copyFile(helperSrc, path.join(r54Root, helper));
+      }
     }
 
     const systemPropSrc = path.join(extractDir, R54_YUV_PROP_FILE);
@@ -620,7 +642,9 @@ export async function patchR54Image(params: {
         log("  NOTE: file_contexts.add not found in payload_r54/");
       }
     } else {
-      log("  skipping file_contexts.add (disabled by option)");
+      log(
+        "  skipping file_contexts.add (disabled by option; pastikan seluruh .so berlabel same_process_hal_file agar tidak unlabeled:s0)",
+      );
     }
 
     const buildPropPath = path.join(vendorRoot, "build.prop");

@@ -408,7 +408,7 @@ private fun PatcherScreen(
                         onCheckedChange = { applyEglYuvProps = it },
                     )
                     OptionCheckbox(
-                        label = "Tambahkan 3 aturan SELinux file_contexts.add",
+                        label = "Tambahkan 6 aturan SELinux file_contexts.add",
                         checked = applySelinuxRules,
                         enabled = !busy,
                         onCheckedChange = { applySelinuxRules = it },

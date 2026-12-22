@@ -305,7 +305,7 @@ export default function R54PatcherPage() {
               `Via recovery: pilih vendor hasil patch (${result.outputName}) lalu centang bagian vendor img.`,
             );
             appendLog(
-              "Catatan: pastikan bootloader terbuka dan vbmeta verity nonaktif. Simpan backup vendor.img stok!",
+              "Catatan: pastikan bootloader terbuka, vbmeta verity nonaktif, dan nonaktifkan modul GPU bentrok (seperti mali_panfrost_vk13). Simpan backup vendor.img stok!",
             );
           }
         }
@@ -438,10 +438,17 @@ export default function R54PatcherPage() {
                 Tambahkan aturan <code className="font-mono">file_contexts.add</code>
               </span>
               <span className="block text-muted">
-                Sisipkan 3 aturan SELinux <code className="font-mono">same_process_hal_file</code>{" "}
-                untuk <code className="font-mono">libmtk_mali_user.so</code>,{" "}
+                Sisipkan {status?.fileContextsRules.length || 6} aturan SELinux{" "}
+                <code className="font-mono">same_process_hal_file</code> untuk{" "}
+                <code className="font-mono">graphics.common-V6-ndk</code>,{" "}
+                <code className="font-mono">libGLES_mali.so</code>,{" "}
+                <code className="font-mono">libgpud.so</code>,{" "}
+                <code className="font-mono">libmtk_mali_user.so</code>,{" "}
                 <code className="font-mono">libr54shim.so</code>, dan{" "}
-                <code className="font-mono">vendor.mediatek.hardware.graphics-V1-ndk.so</code>.
+                <code className="font-mono">vendor.mediatek.hardware.graphics-V1-ndk.so</code>{" "}
+                (cegah denial <code className="font-mono">unlabeled:s0</code> pada{" "}
+                <code className="font-mono">surfaceflinger</code> /{" "}
+                <code className="font-mono">gralloc</code>).
               </span>
             </span>
           </label>
@@ -723,7 +730,9 @@ export default function R54PatcherPage() {
 
           {status.fileContextsRules.length > 0 && (
             <div className="flex flex-col gap-1 pt-1.5 border-t border-border">
-              <span className="text-muted">Aturan SELinux (file_contexts.add):</span>
+              <span className="text-muted">
+                Aturan SELinux ({status.fileContextsRules.length} entri dari file_contexts.add):
+              </span>
               <div className="bg-log-bg border border-border rounded-md p-2 font-mono text-[11px] text-log-fg overflow-x-auto leading-relaxed">
                 {status.fileContextsRules.map((rule) => (
                   <div key={rule}>{rule}</div>
@@ -834,6 +843,9 @@ export default function R54PatcherPage() {
             <div className="text-muted pt-1.5">
               # Via recovery: pilih vendor hasil patch ({doneState.result.outputName}) lalu centang
               bagian vendor img.
+            </div>
+            <div className="text-muted">
+              # Nonaktifkan modul GPU bentrok (mis. mali_panfrost_vk13) sebelum boot dengan r54p1.
             </div>
           </div>
         </section>

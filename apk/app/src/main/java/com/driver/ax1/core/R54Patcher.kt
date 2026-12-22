@@ -38,7 +38,7 @@ class R54Patcher(private val context: Context) {
         val sha256: String,
     )
 
-    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r54p1_v3")
+    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r54p1_v4")
     private val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
 
     suspend fun preparePayloadAsync() = withContext(Dispatchers.IO) {

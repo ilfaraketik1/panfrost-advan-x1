@@ -1,6 +1,10 @@
-# Mali r54p1 companions new to this vendor -- same_process_hal_file, because the GPU user-mode
-# stack is dlopen'd INTO app and surfaceflinger processes. (graphics.common-V6-ndk is already
-# covered by the common-V[0-9]+-ndk entry above.)
-/vendor/lib(64)?/libmtk_mali_user\.so                          u:object_r:same_process_hal_file:s0
-/vendor/lib(64)?/libr54shim\.so                                u:object_r:same_process_hal_file:s0
-/vendor/lib(64)?/vendor\.mediatek\.hardware\.graphics-V1-ndk\.so u:object_r:same_process_hal_file:s0
+# Mali r54p1 GPU & HAL libraries -- must carry u:object_r:same_process_hal_file:s0
+# so surfaceflinger, hal_graphics_allocator_default (gralloc), mtk_hal_camera,
+# and app processes can dlopen them under enforcing SELinux (avoids unlabeled:s0 denials).
+/(vendor|system/vendor)/lib(64)?/android\.hardware\.graphics\.common-V[0-9]+-ndk\.so u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/egl(/mt[0-9]+[a-z]*)?/libGLES_mali\.so               u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libgpud\.so                                          u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libmtk_mali_user\.so                                 u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/libr54shim\.so                                       u:object_r:same_process_hal_file:s0
+/(vendor|system/vendor)/lib(64)?/vendor\.mediatek\.hardware\.graphics-V1-ndk\.so      u:object_r:same_process_hal_file:s0
+
