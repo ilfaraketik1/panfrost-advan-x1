@@ -7,7 +7,7 @@ import path from "node:path";
 
 export type LogFn = (line: string) => void;
 
-export const EROFS_COMPRESSORS = ["lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
+export const EROFS_COMPRESSORS = ["none", "lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
 export type ErofsCompressor = (typeof EROFS_COMPRESSORS)[number];
 
 export const LOADER_MODES = ["side_by_side", "panvk", "full_mesa"] as const;
@@ -56,6 +56,7 @@ export interface ImageInfo {
 export interface PackOptions {
   erofsCompression: ErofsCompressor;
   erofsLevel: number | null;
+  legacyCompress: boolean;
   timestamp: number | null;
   loaderMode: LoaderMode;
 }
@@ -94,8 +95,13 @@ export function getLoaderModeProps(mode: LoaderMode): Array<[string, string]> {
   return [];
 }
 
-export function erofsCompressArg(pack: Pick<PackOptions, "erofsCompression" | "erofsLevel">): string {
-  if (pack.erofsLevel === null) {
+export function erofsCompressArg(
+  pack: Pick<PackOptions, "erofsCompression" | "erofsLevel">,
+): string | null {
+  if (pack.erofsCompression === "none") {
+    return null;
+  }
+  if (pack.erofsCompression === "lz4" || pack.erofsLevel === null) {
     return pack.erofsCompression;
   }
   return `${pack.erofsCompression},${pack.erofsLevel}`;
@@ -816,11 +822,15 @@ export async function patchImage(params: {
 
     if (info.fs === "erofs") {
       const mkfsBin = await resolveBin("mkfs.erofs", repoRoot);
-      const args: string[] = [
-        `-z${erofsCompressArg(pack)}`,
-        "--mount-point=/vendor",
-        `-U${fsUuid}`,
-      ];
+      const zArg = erofsCompressArg(pack);
+      const args: string[] = [];
+      if (zArg !== null) {
+        args.push(`-z${zArg}`);
+        if (pack.legacyCompress) {
+          args.push("-Elegacy-compress");
+        }
+      }
+      args.push("--mount-point=/vendor", `-U${fsUuid}`);
       if (pack.timestamp !== null) {
         args.push(`-T${Math.floor(pack.timestamp)}`);
       }

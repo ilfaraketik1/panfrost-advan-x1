@@ -110,8 +110,9 @@ export default function R54PatcherPage() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
 
-  const [compression, setCompression] = useState<ErofsCompressor>("lz4hc");
-  const [level, setLevel] = useState(9);
+  const [compression, setCompression] = useState<ErofsCompressor>("lz4");
+  const [level, setLevel] = useState(0);
+  const [legacyCompress, setLegacyCompress] = useState(true);
   const [utcTimestamp, setUtcTimestamp] = useState("");
 
   const [fileFilter, setFileFilter] = useState<FileFilter>("all");
@@ -228,7 +229,8 @@ export default function R54PatcherPage() {
     form.append("image", inputFile);
     form.append("outputName", cleanOut);
     form.append("compression", compression);
-    form.append("level", String(level));
+    form.append("level", String(compression === "none" || compression === "lz4" ? 0 : level));
+    form.append("legacyCompress", String(legacyCompress));
     form.append("applySelinuxRules", String(applySelinuxRules));
     form.append("applyEglYuvProps", String(applyEglYuvProps));
     form.append("enforceStockMaliProps", String(enforceStockMaliProps));
@@ -538,12 +540,20 @@ export default function R54PatcherPage() {
               id="r54-compress-algo"
               disabled={busy}
               value={compression}
-              onChange={(e) => setCompression(e.target.value as ErofsCompressor)}
+              onChange={(e) => {
+                const next = e.target.value as ErofsCompressor;
+                setCompression(next);
+                if (next === "none" || next === "lz4") {
+                  setLevel(0);
+                } else if (next === "lz4hc" && level === 0) {
+                  setLevel(9);
+                }
+              }}
               className="bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-accent"
             >
               {EROFS_COMPRESSORS.map((algo) => (
                 <option key={algo} value={algo}>
-                  {algo}
+                  {algo === "none" ? "none (tanpa kompresi)" : algo}
                 </option>
               ))}
             </select>
@@ -556,16 +566,41 @@ export default function R54PatcherPage() {
               type="number"
               min={0}
               max={9}
-              disabled={busy}
+              disabled={busy || compression === "none" || compression === "lz4"}
               value={level}
               onChange={(e) => {
                 const n = Math.max(0, Math.min(9, Number(e.target.value) || 0));
                 setLevel(n);
               }}
-              className="w-16 bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono text-center focus:outline-none focus:border-accent"
+              className="w-16 bg-entry-bg text-entry-fg border border-border rounded-md px-2.5 py-1.5 text-sm font-mono text-center focus:outline-none focus:border-accent disabled:opacity-50"
             />
-            <span className="text-xs text-muted">(0 = default mkfs.erofs, 9 = maks)</span>
+            <span className="text-xs text-muted">
+              {compression === "none"
+                ? "(tanpa kompresi — ukuran image lebih besar)"
+                : compression === "lz4"
+                  ? "(lz4 tidak memakai level; aman untuk kernel 5.10)"
+                  : "(0 = default mkfs.erofs, 9 = maks)"}
+            </span>
           </div>
+
+          <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none">
+            <input
+              type="checkbox"
+              disabled={busy || compression === "none"}
+              checked={compression !== "none" && legacyCompress}
+              onChange={(e) => setLegacyCompress(e.target.checked)}
+              className="mt-0.5 accent-fg cursor-pointer disabled:opacity-50"
+            />
+            <span>
+              <span className="text-fg font-medium">
+                Mode kompatibel kernel 5.10 (<code className="font-mono">-Elegacy-compress</code>)
+              </span>
+              <span className="block text-muted">
+                Disarankan untuk Advan X1 (kernel 5.10.276) guna mencegah error{" "}
+                <code className="font-mono">z_erofs_lz4_decompress: failed to decompress -3</code>.
+              </span>
+            </span>
+          </label>
 
           <div className="flex flex-wrap items-center gap-2.5 text-sm">
             <label htmlFor="r54-utc-ts" className="font-semibold">

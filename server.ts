@@ -126,7 +126,7 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
     return;
   }
 
-  const compressionRaw = String(req.body?.compression ?? "lz4hc").trim();
+  const compressionRaw = String(req.body?.compression ?? "lz4").trim();
   if (!EROFS_COMPRESSORS.includes(compressionRaw as ErofsCompressor)) {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
     res.status(400).json({ error: `Invalid EROFS compressor: ${compressionRaw}` });
@@ -140,12 +140,18 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
     return;
   }
 
-  const levelRaw = Number(req.body?.level ?? 9);
+  const levelRaw = Number(req.body?.level ?? 0);
   if (!Number.isInteger(levelRaw) || levelRaw < 0 || levelRaw > 9) {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
     res.status(400).json({ error: "Compression level must be an integer between 0 and 9." });
     return;
   }
+
+  const legacyRaw = req.body?.legacyCompress;
+  const legacyCompress =
+    legacyRaw === undefined || legacyRaw === null || legacyRaw === ""
+      ? true
+      : ["true", "1", "on"].includes(String(legacyRaw).toLowerCase());
 
   const utcRaw = String(req.body?.timestamp ?? "").trim();
   let timestamp: number | null = null;
@@ -169,9 +175,13 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
   await fsp.mkdir(jobDir, { recursive: true });
   const outputPath = path.join(jobDir, outputName);
 
+  const compression = compressionRaw as ErofsCompressor;
+  const erofsLevel =
+    compression === "none" || compression === "lz4" || levelRaw === 0 ? null : levelRaw;
   const pack: PackOptions = {
-    erofsCompression: compressionRaw as ErofsCompressor,
-    erofsLevel: levelRaw === 0 ? null : levelRaw,
+    erofsCompression: compression,
+    erofsLevel,
+    legacyCompress,
     timestamp,
     loaderMode: loaderModeRaw as LoaderMode,
   };
@@ -245,14 +255,14 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
     return;
   }
 
-  const compressionRaw = String(req.body?.compression ?? "lz4hc").trim();
+  const compressionRaw = String(req.body?.compression ?? "lz4").trim();
   if (!EROFS_COMPRESSORS.includes(compressionRaw as ErofsCompressor)) {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
     res.status(400).json({ error: `Invalid EROFS compressor: ${compressionRaw}` });
     return;
   }
 
-  const levelRaw = Number(req.body?.level ?? 9);
+  const levelRaw = Number(req.body?.level ?? 0);
   if (!Number.isInteger(levelRaw) || levelRaw < 0 || levelRaw > 9) {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
     res.status(400).json({ error: "Compression level must be an integer between 0 and 9." });
@@ -287,9 +297,13 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
   await fsp.mkdir(jobDir, { recursive: true });
   const outputPath = path.join(jobDir, outputName);
 
+  const compression = compressionRaw as ErofsCompressor;
+  const erofsLevel =
+    compression === "none" || compression === "lz4" || levelRaw === 0 ? null : levelRaw;
   const pack: R54PackOptions = {
-    erofsCompression: compressionRaw as ErofsCompressor,
-    erofsLevel: levelRaw === 0 ? null : levelRaw,
+    erofsCompression: compression,
+    erofsLevel,
+    legacyCompress: parseBool(req.body?.legacyCompress, true),
     timestamp,
     applySelinuxRules: parseBool(req.body?.applySelinuxRules, true),
     applyEglYuvProps: parseBool(req.body?.applyEglYuvProps, true),

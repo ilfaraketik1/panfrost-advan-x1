@@ -128,7 +128,7 @@ private val LightPalette = lightColorScheme(
 
 private enum class DriverPage { MESA, R54 }
 
-private val EROFS_COMPRESSORS = listOf("lz4", "lz4hc", "lzma", "deflate", "zstd")
+private val EROFS_COMPRESSORS = listOf("none", "lz4", "lz4hc", "lzma", "deflate", "zstd")
 private const val DEFAULT_MESA_OUTPUT = "vendor_advan_x1_mesa.img"
 private const val DEFAULT_R54_OUTPUT = "vendor_advan_x1_r54p1.img"
 private const val MESA_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
@@ -192,8 +192,9 @@ private fun PatcherScreen(
 
     // Shared EROFS options
     var advancedOpen by remember { mutableStateOf(false) }
-    var compressionAlgo by remember { mutableStateOf("lz4hc") }
-    var compressionLevel by remember { mutableFloatStateOf(9f) }
+    var compressionAlgo by remember { mutableStateOf("lz4") }
+    var compressionLevel by remember { mutableFloatStateOf(0f) }
+    var legacyCompress by remember { mutableStateOf(true) }
     var utcInput by remember { mutableStateOf("") }
     var compressionMenuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -474,9 +475,14 @@ private fun PatcherScreen(
                         ) {
                             EROFS_COMPRESSORS.forEach { algo ->
                                 DropdownMenuItem(
-                                    text = { Text(algo) },
+                                    text = { Text(if (algo == "none") "none (tanpa kompresi)" else algo) },
                                     onClick = {
                                         compressionAlgo = algo
+                                        if (algo == "none" || algo == "lz4") {
+                                            compressionLevel = 0f
+                                        } else if (algo == "lz4hc" && compressionLevel == 0f) {
+                                            compressionLevel = 9f
+                                        }
                                         compressionMenuOpen = false
                                     },
                                 )
@@ -484,6 +490,7 @@ private fun PatcherScreen(
                         }
                     }
 
+                    val levelEnabled = compressionAlgo != "none" && compressionAlgo != "lz4"
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -500,15 +507,27 @@ private fun PatcherScreen(
                         Slider(
                             value = compressionLevel,
                             onValueChange = { compressionLevel = it },
+                            enabled = !busy && levelEnabled,
                             valueRange = 0f..9f,
                             steps = 8,
                         )
                         Text(
-                            text = "0 = default mkfs.erofs, 9 = kompresi maksimal",
+                            text = when (compressionAlgo) {
+                                "none" -> "Tanpa kompresi — ukuran image lebih besar"
+                                "lz4" -> "lz4 tidak memakai level; aman untuk kernel 5.10"
+                                else -> "0 = default mkfs.erofs, 9 = kompresi maksimal"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+
+                    OptionCheckbox(
+                        label = "Mode kompatibel kernel 5.10 (-Elegacy-compress)",
+                        checked = compressionAlgo != "none" && legacyCompress,
+                        enabled = !busy && compressionAlgo != "none",
+                        onCheckedChange = { legacyCompress = it },
+                    )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
@@ -536,7 +555,11 @@ private fun PatcherScreen(
                     return@Button
                 }
                 val ts = utcInput.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
-                val lvl = compressionLevel.toInt().let { if (it == 0) null else it }
+                val lvl = if (compressionAlgo == "none" || compressionAlgo == "lz4") {
+                    null
+                } else {
+                    compressionLevel.toInt().let { if (it == 0) null else it }
+                }
                 val targetName = defaultOutputFilename
                 busy = true
                 logLines.clear()
@@ -561,6 +584,7 @@ private fun PatcherScreen(
                                 val pack = Patcher.PackOptions(
                                     erofsCompression = compressionAlgo,
                                     erofsLevel = lvl,
+                                    legacyCompress = legacyCompress,
                                     timestamp = ts,
                                     loaderMode = loaderMode,
                                 )
@@ -571,6 +595,7 @@ private fun PatcherScreen(
                                 val opts = R54Patcher.Options(
                                     erofsCompression = compressionAlgo,
                                     erofsLevel = lvl,
+                                    legacyCompress = legacyCompress,
                                     timestamp = ts,
                                     applySelinuxRules = applySelinuxRules,
                                     applyEglYuvProps = applyEglYuvProps,

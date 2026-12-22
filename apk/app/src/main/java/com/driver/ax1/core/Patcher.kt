@@ -26,13 +26,16 @@ class Patcher(private val context: Context) {
     }
 
     data class PackOptions(
-        val erofsCompression: String = "lz4hc",
-        val erofsLevel: Int? = 9,
+        val erofsCompression: String = "lz4",
+        val erofsLevel: Int? = null,
+        val legacyCompress: Boolean = true,
         val timestamp: Long? = null,
         val loaderMode: LoaderMode = LoaderMode.SIDE_BY_SIDE,
     ) {
-        fun erofsCompressArg(): String {
-            return if (erofsLevel == null) erofsCompression else "$erofsCompression,$erofsLevel"
+        fun erofsCompressArg(): String? {
+            if (erofsCompression == "none") return null
+            if (erofsCompression == "lz4" || erofsLevel == null) return erofsCompression
+            return "$erofsCompression,$erofsLevel"
         }
     }
 
@@ -146,12 +149,22 @@ class Patcher(private val context: Context) {
             mergeBuildProp(buildProp, propMap.entries.map { it.key to it.value }, log)
 
             val outRaw = File(workdir, "vendor.patched.img")
-            log("[4/5] Melakukan repack EROFS (${pack.erofsCompressArg()})")
-            val mkfsArgs = mutableListOf(
-                "-z${pack.erofsCompressArg()}",
-                "--mount-point=/vendor",
-                "-U${UUID.randomUUID()}",
-            )
+            val zArg = pack.erofsCompressArg()
+            val modeDesc = when {
+                zArg == null -> "none (uncompressed)"
+                pack.legacyCompress -> "$zArg, -Elegacy-compress"
+                else -> zArg
+            }
+            log("[4/5] Melakukan repack EROFS ($modeDesc)")
+            val mkfsArgs = mutableListOf<String>()
+            if (zArg != null) {
+                mkfsArgs.add("-z$zArg")
+                if (pack.legacyCompress) {
+                    mkfsArgs.add("-Elegacy-compress")
+                }
+            }
+            mkfsArgs.add("--mount-point=/vendor")
+            mkfsArgs.add("-U${UUID.randomUUID()}")
             if (pack.timestamp != null) {
                 mkfsArgs.add("-T${pack.timestamp}")
             }

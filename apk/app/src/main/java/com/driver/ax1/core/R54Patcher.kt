@@ -20,16 +20,19 @@ import java.util.UUID
 class R54Patcher(private val context: Context) {
 
     data class Options(
-        val erofsCompression: String = "lz4hc",
-        val erofsLevel: Int? = 9,
+        val erofsCompression: String = "lz4",
+        val erofsLevel: Int? = null,
+        val legacyCompress: Boolean = true,
         val timestamp: Long? = null,
         val applySelinuxRules: Boolean = true,
         val applyEglYuvProps: Boolean = true,
         val verifyChecksums: Boolean = true,
         val enforceStockMaliProps: Boolean = false,
     ) {
-        fun erofsCompressArg(): String {
-            return if (erofsLevel == null) erofsCompression else "$erofsCompression,$erofsLevel"
+        fun erofsCompressArg(): String? {
+            if (erofsCompression == "none") return null
+            if (erofsCompression == "lz4" || erofsLevel == null) return erofsCompression
+            return "$erofsCompression,$erofsLevel"
         }
     }
 
@@ -172,12 +175,22 @@ class R54Patcher(private val context: Context) {
             mergeBuildProp(buildProp, propsToSet, log)
 
             val outRaw = File(workdir, "vendor.r54p1.img")
-            log("[4/5] Melakukan repack EROFS (${options.erofsCompressArg()})")
-            val mkfsArgs = mutableListOf(
-                "-z${options.erofsCompressArg()}",
-                "--mount-point=/vendor",
-                "-U${UUID.randomUUID()}",
-            )
+            val zArg = options.erofsCompressArg()
+            val modeDesc = when {
+                zArg == null -> "none (uncompressed)"
+                options.legacyCompress -> "$zArg, -Elegacy-compress"
+                else -> zArg
+            }
+            log("[4/5] Melakukan repack EROFS ($modeDesc)")
+            val mkfsArgs = mutableListOf<String>()
+            if (zArg != null) {
+                mkfsArgs.add("-z$zArg")
+                if (options.legacyCompress) {
+                    mkfsArgs.add("-Elegacy-compress")
+                }
+            }
+            mkfsArgs.add("--mount-point=/vendor")
+            mkfsArgs.add("-U${UUID.randomUUID()}")
             if (options.timestamp != null) {
                 mkfsArgs.add("-T${options.timestamp}")
             }

@@ -1,4 +1,4 @@
-export const EROFS_COMPRESSORS = ["lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
+export const EROFS_COMPRESSORS = ["none", "lz4", "lz4hc", "lzma", "deflate", "zstd"] as const;
 export type ErofsCompressor = (typeof EROFS_COMPRESSORS)[number];
 
 export interface HeaderDetection {

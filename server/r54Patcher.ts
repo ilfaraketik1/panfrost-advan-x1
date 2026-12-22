@@ -66,6 +66,7 @@ export interface R54FileStatus extends R54ManifestEntry {
 export interface R54PackOptions {
   erofsCompression: ErofsCompressor;
   erofsLevel: number | null;
+  legacyCompress: boolean;
   timestamp: number | null;
   applySelinuxRules: boolean;
   applyEglYuvProps: boolean;
@@ -674,11 +675,15 @@ export async function patchR54Image(params: {
 
     if (info.fs === "erofs") {
       const mkfsBin = await resolveBin("mkfs.erofs", repoRoot);
-      const args: string[] = [
-        `-z${erofsCompressArg(pack)}`,
-        "--mount-point=/vendor",
-        `-U${fsUuid}`,
-      ];
+      const zArg = erofsCompressArg(pack);
+      const args: string[] = [];
+      if (zArg !== null) {
+        args.push(`-z${zArg}`);
+        if (pack.legacyCompress) {
+          args.push("-Elegacy-compress");
+        }
+      }
+      args.push("--mount-point=/vendor", `-U${fsUuid}`);
       if (pack.timestamp !== null) {
         args.push(`-T${Math.floor(pack.timestamp)}`);
       }
