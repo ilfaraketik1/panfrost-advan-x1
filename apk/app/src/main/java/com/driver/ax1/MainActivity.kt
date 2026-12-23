@@ -227,6 +227,8 @@ private fun PatcherScreen(
     var ocSlotMode by remember { mutableIntStateOf(3) }
     // Internal order matches RefreshPatcher.patch: [slot1, slot2, slot3, slot0, slot4]
     val ocSlots = remember { mutableStateListOf("60", "90", "120", "30", "144") }
+    var ocBootMode by remember { mutableStateOf<Int?>(null) }
+    var ocBootMenuOpen by remember { mutableStateOf(false) }
     val ocLogLines = remember { mutableStateListOf<String>() }
 
     // Shared EROFS options
@@ -297,6 +299,7 @@ private fun PatcherScreen(
                 ocSlots[2] = parsed.cur[2].toString()
                 ocSlots[3] = parsed.curFourHz.toString()
                 ocSlots[4] = parsed.curFiveHz.toString()
+                ocBootMode = null
                 ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
                 ocLogLines.add("OK: header vendor_boot v4 Advan X1 terdeteksi (${parsed.img.size} byte)")
                 ocLogLines.add("Modul panel: ${RefreshPatcher.KO_NAME} (${parsed.slotMode} slot)")
@@ -541,6 +544,7 @@ private fun PatcherScreen(
                                     ocSlots[2] = parsed.cur[2].toString()
                                     ocSlots[3] = parsed.curFourHz.toString()
                                     ocSlots[4] = parsed.curFiveHz.toString()
+                                    ocBootMode = null
                                     ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
                                     ocOutputUri = null
                                 },
@@ -571,6 +575,10 @@ private fun PatcherScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         ocSlotMode = modeVal
+                                        val selectedBoot = ocBootMode
+                                        if (selectedBoot != null && selectedBoot >= modeVal) {
+                                            ocBootMode = null
+                                        }
                                         ocOutputName = buildOcOutputFilename(modeVal, ocSlots)
                                         ocOutputUri = null
                                     },
@@ -691,9 +699,65 @@ private fun PatcherScreen(
                             }
                         }
 
+                        val selectedBootLabel = if (ocBootMode == null) {
+                            "Otomatis (≥30 Hz, paling dekat 60)"
+                        } else {
+                            val match = slotEntries.firstOrNull { it.first == ocBootMode }
+                            if (match != null) {
+                                "${match.second} (${ocSlots[match.first].ifBlank { "—" }} Hz)"
+                            } else {
+                                "Otomatis (≥30 Hz, paling dekat 60)"
+                            }
+                        }
+
+                        ExposedDropdownMenuBox(
+                            expanded = ocBootMenuOpen,
+                            onExpandedChange = { if (!busy) ocBootMenuOpen = !ocBootMenuOpen },
+                        ) {
+                            OutlinedTextField(
+                                value = selectedBootLabel,
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = !busy,
+                                singleLine = true,
+                                label = { Text("Mode boot (animasi boot)") },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = ocBootMenuOpen)
+                                },
+                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
+                                    .fillMaxWidth(),
+                            )
+                            DropdownMenu(
+                                expanded = ocBootMenuOpen,
+                                onDismissRequest = { ocBootMenuOpen = false },
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Otomatis (≥30 Hz, paling dekat 60)") },
+                                    onClick = {
+                                        ocBootMode = null
+                                        ocBootMenuOpen = false
+                                    },
+                                )
+                                slotEntries.forEach { (idx, title, _) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text("$title (${ocSlots[idx].ifBlank { "—" }} Hz)")
+                                        },
+                                        onClick = {
+                                            ocBootMode = idx
+                                            ocBootMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = "Semua angka harus berbeda (${RefreshPatcher.MIN_REFRESH_HZ}–${RefreshPatcher.MAX_REFRESH_HZ} Hz). " +
-                                "Slot 1 adalah mode saat boot. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan (overclock). " +
+                                "Mode boot dipilih terpisah di atas, jadi Slot 1 boleh diset ke Hz rendah tanpa membuat " +
+                                "animasi boot patah-patah. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan (overclock). " +
                                 "Simpan backup vendor_boot.img asli.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -760,7 +824,7 @@ private fun PatcherScreen(
 
                         val result = withContext(Dispatchers.IO) {
                             runCatching {
-                                val res = RefreshPatcher.patch(parsed, hz) { line ->
+                                val res = RefreshPatcher.patch(parsed, hz, ocBootMode) { line ->
                                     activity.runOnUiThread { ocLogLines.add(line) }
                                 }
                                 context.contentResolver.openOutputStream(targetOutput, "wt")?.use { out ->
@@ -782,6 +846,7 @@ private fun PatcherScreen(
                             val dr = res.info.first().dr
                             val drNote = if (res.factor > 1.0) " → dinaikkan di semua slot" else " (bawaan stok)"
                             ocLogLines.add("  Data rate DSI: $dr Mbps (PLL ${Math.round(dr / 2.0)})$drNote")
+                            ocLogLines.add("  Mode boot aktif: ${res.bootHz} Hz (${res.bootSlotLabel} → Slot 1 fisik)")
                             ocLogLines.add("Disimpan ke: $savedLabel (${res.out.size} byte)")
                             ocLogLines.add("Flash via fastboot: fastboot flash vendor_boot $targetName")
                         }.onFailure { err ->

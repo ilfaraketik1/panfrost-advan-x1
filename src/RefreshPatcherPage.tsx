@@ -45,6 +45,7 @@ export default function RefreshPatcherPage() {
   const [slotMode, setSlotMode] = useState<SlotMode>("3");
   // Internal order matches patchVendorBoot: [slot1, slot2, slot3, slot0, slot4]
   const [slots, setSlots] = useState<SlotTuple>(["60", "90", "120", "30", "144"]);
+  const [bootMode, setBootMode] = useState<"auto" | 0 | 1 | 2 | 3 | 4>("auto");
   const [outputName, setOutputName] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -116,6 +117,7 @@ export default function RefreshPatcherPage() {
       setCtx(parsed);
       setSlotMode(detectedMode);
       setSlots(nextSlots);
+      setBootMode("auto");
       setOutputName(buildFilename(detectedMode, nextSlots));
       setProgress(0);
       setStageLabel("");
@@ -139,6 +141,10 @@ export default function RefreshPatcherPage() {
 
   const handleModeChange = (nextMode: SlotMode) => {
     setSlotMode(nextMode);
+    const maxLen = Number(nextMode);
+    if (bootMode !== "auto" && bootMode >= maxLen) {
+      setBootMode("auto");
+    }
     setDoneState(null);
     setErrorMsg(null);
     setOutputName(buildFilename(nextMode, slots));
@@ -210,6 +216,7 @@ export default function RefreshPatcherPage() {
     ];
     setSlotMode(mode);
     setSlots(next);
+    setBootMode("auto");
     setOutputName(buildFilename(mode, next));
     setErrorMsg(null);
   };
@@ -268,7 +275,7 @@ export default function RefreshPatcherPage() {
 
     await new Promise((r) => setTimeout(r, 20));
     try {
-      const result = patchVendorBoot(ctx, hz, (line) => appendLog(line));
+      const result = patchVendorBoot(ctx, hz, (line) => appendLog(line), bootMode);
       setProgress(90);
       setStageLabel("Menyiapkan file hasil...");
       const blobCopy = new Uint8Array(result.out);
@@ -292,6 +299,7 @@ export default function RefreshPatcherPage() {
           result.factor > 1 ? " → dinaikkan di semua slot" : " (bawaan stok)"
         }`,
       );
+      appendLog(`  Mode boot aktif: ${result.bootHz} Hz (${result.bootSlotLabel} → Slot 1 fisik)`);
       appendLog(`Flash via fastboot: fastboot flash vendor_boot ${fileName}`);
     } catch (err) {
       const msg = (err as Error).message || "Patch vendor_boot gagal.";
@@ -505,10 +513,41 @@ export default function RefreshPatcherPage() {
                       ))}
               </div>
 
+              <label
+                htmlFor="refresh-boot-mode"
+                className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/70"
+              >
+                <span className="flex flex-col">
+                  <span className="text-xs font-semibold text-fg">Mode boot (animasi boot)</span>
+                  <span className="text-[11px] text-muted">
+                    Dipasang ke Slot 1 fisik panel saat HP menyala
+                  </span>
+                </span>
+                <select
+                  id="refresh-boot-mode"
+                  disabled={busy}
+                  value={String(bootMode)}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setBootMode(v === "auto" ? "auto" : (Number(v) as 0 | 1 | 2 | 3 | 4));
+                  }}
+                  className="bg-entry-bg text-fg border border-border rounded-md px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-accent disabled:opacity-50"
+                >
+                  <option value="auto">Otomatis (≥30 Hz, paling dekat 60)</option>
+                  {slotItems.map((item) => (
+                    <option key={item.idx} value={String(item.idx)}>
+                      {item.title} ({slots[item.idx] || "—"} Hz)
+                    </option>
+                  ))}
+                </select>
+              </label>
+
               <p className="text-xs text-muted leading-relaxed">
-                Semua angka harus berbeda ({MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz). Slot 1 adalah mode saat boot. Di atas ±120 Hz,
-                clock, PLL, dan data rate DSI dinaikkan di semua slot (overclock). Simpan{" "}
-                <code className="font-mono text-fg/80">vendor_boot.img</code> asli untuk cadangan.
+                Semua angka harus berbeda ({MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz). Mode boot dipilih
+                terpisah di atas, jadi Slot 1 boleh diset ke Hz rendah tanpa membuat animasi boot
+                patah-patah. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan di semua slot
+                (overclock). Simpan <code className="font-mono text-fg/80">vendor_boot.img</code>{" "}
+                asli untuk cadangan.
               </p>
             </div>
 
@@ -569,8 +608,9 @@ export default function RefreshPatcherPage() {
               <div className="text-xs text-muted font-mono mt-0.5">
                 {doneState.fileName} · {formatBytes(doneState.result.out.length)} ·{" "}
                 {doneState.result.slotMode} slot ·{" "}
-                {doneState.result.orderedHz.join("/")} Hz · DSI {doneState.result.info[0].dr} Mbps ·
-                AVB {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}
+                {doneState.result.orderedHz.join("/")} Hz · Boot {doneState.result.bootHz} Hz · DSI{" "}
+                {doneState.result.info[0].dr} Mbps · AVB{" "}
+                {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}
               </div>
             </div>
             <a

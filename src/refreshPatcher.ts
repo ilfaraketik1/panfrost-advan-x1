@@ -399,6 +399,8 @@ export interface RefreshPatchResult {
   isFiveSlot: boolean;
   slotMode: 3 | 4 | 5;
   orderedHz: number[];
+  bootHz: number;
+  bootSlotLabel: string;
   hasAvbFooter: boolean;
 }
 
@@ -659,6 +661,8 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
  * - 3-slot mode: hz = [slot1, slot2, slot3]
  * - 4-slot mode: hz = [slot1, slot2, slot3, slot0] (slot0 is extra low-Hz slot)
  * - 5-slot: hz = [slot1, slot2, slot3, slot0, slot4] (slot0 ~30 Hz, slot4 ~144 Hz)
+ * - bootIndex: internal index inside `hz` placed into physical Slot 1 (boot animation), or "auto"
+ *   (closest active Hz >= 30 to 60 Hz, fallback highest active Hz).
  */
 export function patchVendorBoot(
   ctx: VendorBootContext,
@@ -667,6 +671,7 @@ export function patchVendorBoot(
     | [number, number, number, number]
     | [number, number, number, number, number],
   log: (line: string) => void,
+  bootIndex: number | "auto" = "auto",
 ): RefreshPatchResult {
   const isFiveSlot = hz.length === 5;
   const isFourSlot = hz.length === 4;
@@ -679,6 +684,49 @@ export function patchVendorBoot(
     throw new Error(
       `Refresh rate harus bilangan bulat antara ${MIN_REFRESH_HZ} sampai ${MAX_REFRESH_HZ} Hz.`,
     );
+  }
+
+  const slotName = (idx: number): string => {
+    if (idx === 3) return "Slot 0";
+    if (idx === 4) return "Slot 4";
+    return `Slot ${idx + 1}`;
+  };
+
+  let bootInternalIdx = 0;
+  if (bootIndex === "auto") {
+    let bestDist = Infinity;
+    for (let i = 0; i < hz.length; i++) {
+      const h = hz[i];
+      if (h >= 30) {
+        const d = Math.abs(h - 60);
+        if (d < bestDist) {
+          bestDist = d;
+          bootInternalIdx = i;
+        }
+      }
+    }
+    if (bestDist === Infinity) {
+      for (let i = 1; i < hz.length; i++) {
+        if (hz[i] > hz[bootInternalIdx]) bootInternalIdx = i;
+      }
+    }
+  } else {
+    if (!Number.isInteger(bootIndex) || bootIndex < 0 || bootIndex >= hz.length) {
+      throw new Error("Slot mode boot harus salah satu slot yang aktif.");
+    }
+    bootInternalIdx = bootIndex;
+  }
+
+  const bootHz = hz[bootInternalIdx];
+  const bootSlotLabel = slotName(bootInternalIdx);
+  const hwHz = [...hz];
+  if (bootInternalIdx !== 0) {
+    const tmp = hwHz[0];
+    hwHz[0] = hwHz[bootInternalIdx];
+    hwHz[bootInternalIdx] = tmp;
+    log(`Mode boot (animasi boot): ${bootHz} Hz (${bootSlotLabel} ditukar ke Slot 1 fisik panel)`);
+  } else {
+    log(`Mode boot (animasi boot): ${bootHz} Hz (${bootSlotLabel} → Slot 1 fisik panel)`);
   }
 
   const { img, lens, blocks, ents, ei } = ctx;
@@ -703,7 +751,7 @@ export function patchVendorBoot(
 
     const cs = [0, 1, 2].map((x) => readSlot(ko, x));
     const refs = [0, 1, 2, 0, 2] as const;
-    hz.forEach((h, i) => {
+    hwHz.forEach((h, i) => {
       const s = refs[i];
       const c = cs[s];
       const need =
@@ -713,12 +761,12 @@ export function patchVendorBoot(
       }
     });
 
-    baseInfo = hz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
+    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
 
     const writeExtra = (key: "30" | "144", idx: 3 | 4, label: string): PatchedSlotInfo => {
       const s = refs[idx];
       const c = cs[s];
-      const h = hz[idx];
+      const h = hwHz[idx];
       const clock = readU32(ko, MODE_OFFSETS[s]);
       const vbp = c.vt - c.vse;
       const vsa = c.vse - c.vss;
@@ -747,7 +795,7 @@ export function patchVendorBoot(
     ko = (isFourSlot ? toFourSlot : toThreeSlot)(ctx.ko.slice());
     const cs = [0, 1, 2].map((x) => readSlot(ko, x));
 
-    hz.forEach((h, i) => {
+    hwHz.forEach((h, i) => {
       const x = i === 3 ? 0 : i;
       const c = cs[x];
       const need =
@@ -757,11 +805,11 @@ export function patchVendorBoot(
       }
     });
 
-    baseInfo = hz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
+    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
 
     if (isFourSlot) {
       const m = cs[0];
-      const h = hz[3];
+      const h = hwHz[3];
       const first = baseInfo[0];
       const vbp = m.vt - m.vse;
       const vsa = m.vse - m.vss;
@@ -891,7 +939,7 @@ export function patchVendorBoot(
     isFiveSlot && slot0Info && slot4Info
       ? [
           slot0Info,
-          { ...baseInfo[0], slotLabel: "Slot 1" },
+          { ...baseInfo[0], slotLabel: "Slot 1 (boot)" },
           { ...baseInfo[1], slotLabel: "Slot 2" },
           { ...baseInfo[2], slotLabel: "Slot 3" },
           slot4Info,
@@ -899,16 +947,20 @@ export function patchVendorBoot(
       : isFourSlot && slot0Info
         ? [
             slot0Info,
-            { ...baseInfo[0], slotLabel: "Slot 1" },
+            { ...baseInfo[0], slotLabel: "Slot 1 (boot)" },
             { ...baseInfo[1], slotLabel: "Slot 2" },
             { ...baseInfo[2], slotLabel: "Slot 3" },
           ]
-        : baseInfo;
+        : [
+            { ...baseInfo[0], slotLabel: "Slot 1 (boot)" },
+            baseInfo[1],
+            baseInfo[2],
+          ];
   const orderedHz = isFiveSlot
-    ? [hz[3], hz[0], hz[1], hz[2], hz[4]]
+    ? [hwHz[3], hwHz[0], hwHz[1], hwHz[2], hwHz[4]]
     : isFourSlot
-      ? [hz[3], hz[0], hz[1], hz[2]]
-      : [hz[0], hz[1], hz[2]];
+      ? [hwHz[3], hwHz[0], hwHz[1], hwHz[2]]
+      : [hwHz[0], hwHz[1], hwHz[2]];
 
   return {
     out,
@@ -918,6 +970,8 @@ export function patchVendorBoot(
     isFiveSlot,
     slotMode,
     orderedHz,
+    bootHz,
+    bootSlotLabel,
     hasAvbFooter: ctx.hasAvbFooter,
   };
 }

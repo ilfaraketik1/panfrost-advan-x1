@@ -284,6 +284,8 @@ object RefreshPatcher {
         val factor: Double,
         val slotMode: Int,
         val orderedHz: List<Int>,
+        val bootHz: Int,
+        val bootSlotLabel: String,
         val hasAvbFooter: Boolean,
     )
 
@@ -688,8 +690,15 @@ object RefreshPatcher {
      * - 3-slot: hz = [slot1, slot2, slot3]
      * - 4-slot: hz = [slot1, slot2, slot3, slot0]
      * - 5-slot: hz = [slot1, slot2, slot3, slot0, slot4]
+     * - bootSlot: internal index inside `hz` placed into physical Slot 1 (boot animation),
+     *   or null for auto (closest active Hz >= 30 to 60 Hz, fallback highest active Hz).
      */
-    fun patch(ctx: VendorBootContext, hz: IntArray, log: (String) -> Unit): Result {
+    fun patch(
+        ctx: VendorBootContext,
+        hz: IntArray,
+        bootSlot: Int? = null,
+        log: (String) -> Unit,
+    ): Result {
         if (hz.size !in listOf(3, 4, 5)) {
             throw IllegalArgumentException("Jumlah slot harus 3, 4, atau 5.")
         }
@@ -705,6 +714,50 @@ object RefreshPatcher {
         val isFive = hz.size == 5
         val isFour = hz.size == 4
         val slotMode = hz.size
+
+        fun slotName(idx: Int): String = when (idx) {
+            3 -> "Slot 0"
+            4 -> "Slot 4"
+            else -> "Slot ${idx + 1}"
+        }
+
+        val bootInternalIdx = if (bootSlot == null) {
+            var chosen = 0
+            var bestDist = Int.MAX_VALUE
+            for (i in hz.indices) {
+                val h = hz[i]
+                if (h >= 30) {
+                    val d = abs(h - 60)
+                    if (d < bestDist) {
+                        bestDist = d
+                        chosen = i
+                    }
+                }
+            }
+            if (bestDist == Int.MAX_VALUE) {
+                for (i in 1 until hz.size) {
+                    if (hz[i] > hz[chosen]) chosen = i
+                }
+            }
+            chosen
+        } else {
+            if (bootSlot !in hz.indices) {
+                throw IllegalArgumentException("Slot mode boot harus salah satu slot yang aktif.")
+            }
+            bootSlot
+        }
+
+        val bootHz = hz[bootInternalIdx]
+        val bootSlotLabel = slotName(bootInternalIdx)
+        val hwHz = hz.copyOf()
+        if (bootInternalIdx != 0) {
+            val tmp = hwHz[0]
+            hwHz[0] = hwHz[bootInternalIdx]
+            hwHz[bootInternalIdx] = tmp
+            log("Mode boot (animasi boot): $bootHz Hz ($bootSlotLabel ditukar ke Slot 1 fisik panel)")
+        } else {
+            log("Mode boot (animasi boot): $bootHz Hz ($bootSlotLabel → Slot 1 fisik panel)")
+        }
 
         val img = ctx.img
         val big = ctx.big.copyOf()
@@ -729,20 +782,20 @@ object RefreshPatcher {
 
             val cs = Array(3) { readSlot(ko, it) }
             val refs = intArrayOf(0, 1, 2, 0, 2)
-            for (i in hz.indices) {
+            for (i in hwHz.indices) {
                 val s = refs[i]
                 val c = cs[s]
-                val need = (c.ht.toDouble() * (c.vd + (c.vt - c.vse) + (c.vse - c.vss) + 32) * hz[i]) /
+                val need = (c.ht.toDouble() * (c.vd + (c.vt - c.vse) + (c.vse - c.vss) + 32) * hwHz[i]) /
                     (STOCK_CLOCK[s].toDouble() * 1000.0)
                 if (need > 1.0005 && need > factor) factor = need
             }
 
-            baseInfo = List(3) { x -> setSlot(ko, x, hz[x], factor, cs[x]) }
+            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x]) }
 
             fun writeExtra(offsets: IntArray, idx: Int, label: String): PatchedSlotInfo {
                 val s = refs[idx]
                 val c = cs[s]
-                val h = hz[idx]
+                val h = hwHz[idx]
                 val clock = readU32(ko, MODE_OFFSETS[s])
                 val vbp = c.vt - c.vse
                 val vsa = c.vse - c.vss
@@ -764,19 +817,19 @@ object RefreshPatcher {
         } else {
             if (isFour) toFourSlot(ko) else toThreeSlot(ko)
             val cs = Array(3) { readSlot(ko, it) }
-            for (i in hz.indices) {
+            for (i in hwHz.indices) {
                 val s = if (i == 3) 0 else i
                 val c = cs[s]
-                val need = (c.ht.toDouble() * (c.vd + (c.vt - c.vse) + (c.vse - c.vss) + 32) * hz[i]) /
+                val need = (c.ht.toDouble() * (c.vd + (c.vt - c.vse) + (c.vse - c.vss) + 32) * hwHz[i]) /
                     (STOCK_CLOCK[s].toDouble() * 1000.0)
                 if (need > 1.0005 && need > factor) factor = need
             }
 
-            baseInfo = List(3) { x -> setSlot(ko, x, hz[x], factor, cs[x]) }
+            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x]) }
 
             if (isFour) {
                 val m = cs[0]
-                val h = hz[3]
+                val h = hwHz[3]
                 val first = baseInfo[0]
                 val vbp = m.vt - m.vse
                 val vsa = m.vse - m.vss
@@ -914,23 +967,27 @@ object RefreshPatcher {
         val orderedInfo = when {
             isFive && slot0Info != null && slot4Info != null -> listOf(
                 slot0Info,
-                baseInfo[0].copy(slotLabel = "Slot 1"),
+                baseInfo[0].copy(slotLabel = "Slot 1 (boot)"),
                 baseInfo[1].copy(slotLabel = "Slot 2"),
                 baseInfo[2].copy(slotLabel = "Slot 3"),
                 slot4Info,
             )
             isFour && slot0Info != null -> listOf(
                 slot0Info,
-                baseInfo[0].copy(slotLabel = "Slot 1"),
+                baseInfo[0].copy(slotLabel = "Slot 1 (boot)"),
                 baseInfo[1].copy(slotLabel = "Slot 2"),
                 baseInfo[2].copy(slotLabel = "Slot 3"),
             )
-            else -> baseInfo
+            else -> listOf(
+                baseInfo[0].copy(slotLabel = "Slot 1 (boot)"),
+                baseInfo[1],
+                baseInfo[2],
+            )
         }
         val orderedHz = when {
-            isFive -> listOf(hz[3], hz[0], hz[1], hz[2], hz[4])
-            isFour -> listOf(hz[3], hz[0], hz[1], hz[2])
-            else -> listOf(hz[0], hz[1], hz[2])
+            isFive -> listOf(hwHz[3], hwHz[0], hwHz[1], hwHz[2], hwHz[4])
+            isFour -> listOf(hwHz[3], hwHz[0], hwHz[1], hwHz[2])
+            else -> listOf(hwHz[0], hwHz[1], hwHz[2])
         }
 
         return Result(
@@ -939,6 +996,8 @@ object RefreshPatcher {
             factor = factor,
             slotMode = slotMode,
             orderedHz = orderedHz,
+            bootHz = bootHz,
+            bootSlotLabel = bootSlotLabel,
             hasAvbFooter = ctx.hasAvbFooter,
         )
     }
