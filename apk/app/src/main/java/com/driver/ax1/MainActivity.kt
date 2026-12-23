@@ -520,14 +520,6 @@ private fun PatcherScreen(
                         enabled = !busy,
                         onClick = { openOcInputFilePicker() },
                     )
-                    FileRow(
-                        label = "Output vendor_boot.img",
-                        value = ocOutputName,
-                        placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
-                        buttonText = "Save as",
-                        enabled = !busy,
-                        onClick = { openOcOutputFilePicker() },
-                    )
 
                     val parsed = ocCtx
                     if (parsed != null) {
@@ -768,6 +760,16 @@ private fun PatcherScreen(
                                 "Simpan backup vendor_boot.img asli.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        FileRow(
+                            label = "Output vendor_boot.img",
+                            value = ocOutputName,
+                            placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
+                            buttonText = "Save as",
+                            enabled = !busy,
+                            onClick = { openOcOutputFilePicker() },
                         )
                     }
                 }

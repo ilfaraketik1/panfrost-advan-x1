@@ -389,21 +389,6 @@ export default function RefreshPatcherPage() {
           </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor="refresh-output-name" className="text-sm font-semibold">
-            Output vendor_boot.img
-          </label>
-          <input
-            id="refresh-output-name"
-            type="text"
-            disabled={busy}
-            value={outputName}
-            onChange={(e) => setOutputName(e.target.value)}
-            placeholder="vendor_boot_advanx1_60-120-144hz.img"
-            className="w-full bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent disabled:opacity-50"
-          />
-        </div>
-
         {ctx && (
           <>
             <div className="flex flex-col gap-2.5 pt-2 border-t border-border">
@@ -564,6 +549,21 @@ export default function RefreshPatcherPage() {
                 (overclock). Simpan <code className="font-mono text-fg/80">vendor_boot.img</code>{" "}
                 asli untuk cadangan.
               </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-border">
+              <label htmlFor="refresh-output-name" className="text-sm font-semibold">
+                Output vendor_boot.img
+              </label>
+              <input
+                id="refresh-output-name"
+                type="text"
+                disabled={busy}
+                value={outputName}
+                onChange={(e) => setOutputName(e.target.value)}
+                placeholder="vendor_boot_advanx1_60-120-144hz.img"
+                className="w-full bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent disabled:opacity-50"
+              />
             </div>
           </>
         )}
