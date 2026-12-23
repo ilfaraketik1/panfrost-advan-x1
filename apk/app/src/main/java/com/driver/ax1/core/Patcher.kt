@@ -22,10 +22,22 @@ import java.util.UUID
  */
 class Patcher(private val context: Context) {
 
-    enum class LoaderMode(val id: String, val label: String) {
-        SIDE_BY_SIDE("side_by_side", "Side-by-side (Aman)"),
-        PANVK("panvk", "PanVK (Vulkan)"),
-        FULL_MESA("full_mesa", "Panfrost + PanVK"),
+    enum class LoaderMode(val id: String, val label: String, val desc: String) {
+        SIDE_BY_SIDE(
+            "side_by_side",
+            "Side-by-side (Aman)",
+            "Salin 5 library Mesa arm64-v8a + label SELinux saja. ro.hardware.egl=meow dan ro.hardware.vulkan=mali stok tetap dipertahankan.",
+        ),
+        PANVK(
+            "panvk",
+            "PanVK (Vulkan)",
+            "Set ro.hardware.vulkan=panvk di vendor/build.prop. GLES stok tetap meow, dan HWUI otomatis memakai SkiaGL agar tidak crash.",
+        ),
+        FULL_MESA(
+            "full_mesa",
+            "Panfrost + PanVK",
+            "Set ro.hardware.egl=mesa, ro.hardware.vulkan=panvk, dan ro.opengles.version=196610 di vendor/build.prop.",
+        ),
     }
 
     data class PackOptions(

@@ -153,11 +153,7 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
       ? true
       : ["true", "1", "on"].includes(String(legacyRaw).toLowerCase());
 
-  const hwuiRaw = req.body?.forceHwuiSkiagl;
-  const forceHwuiSkiagl =
-    hwuiRaw === undefined || hwuiRaw === null || hwuiRaw === ""
-      ? true
-      : ["true", "1", "on"].includes(String(hwuiRaw).toLowerCase());
+  const forceHwuiSkiagl = true;
 
   const utcRaw = String(req.body?.timestamp ?? "").trim();
   let timestamp: number | null = null;

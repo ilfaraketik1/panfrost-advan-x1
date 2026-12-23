@@ -38,7 +38,7 @@ const LOADER_MODE_OPTIONS: Array<{
   {
     id: "panvk",
     label: "Aktifkan PanVK (Vulkan)",
-    desc: "Set ro.hardware.vulkan=panvk di vendor/build.prop. GLES stok tetap meow, dan HWUI bisa dipaksa SkiaGL agar tidak crash.",
+    desc: "Set ro.hardware.vulkan=panvk di vendor/build.prop. GLES stok tetap meow, dan HWUI otomatis memakai SkiaGL agar tidak crash.",
   },
   {
     id: "full_mesa",
@@ -117,7 +117,6 @@ export default function App() {
   const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
   const [outputName, setOutputName] = useState("");
   const [loaderMode, setLoaderMode] = useState<LoaderMode>("side_by_side");
-  const [forceHwuiSkiagl, setForceHwuiSkiagl] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -246,7 +245,7 @@ export default function App() {
     form.append("image", inputFile);
     form.append("outputName", cleanOut);
     form.append("loaderMode", loaderMode);
-    form.append("forceHwuiSkiagl", String(forceHwuiSkiagl));
+    form.append("forceHwuiSkiagl", "true");
     form.append("compression", compression);
     form.append("level", String(compression === "none" || compression === "lz4" ? 0 : level));
     form.append("legacyCompress", String(legacyCompress));
@@ -510,31 +509,12 @@ export default function App() {
               ))}
             </div>
             <p className="text-xs text-muted">{activeMode.desc}</p>
-
-            <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none pt-2 border-t border-border/70">
-              <input
-                type="checkbox"
-                disabled={busy}
-                checked={forceHwuiSkiagl}
-                onChange={(e) => setForceHwuiSkiagl(e.target.checked)}
-                className="mt-0.5 accent-fg cursor-pointer disabled:opacity-50"
-              />
-              <span>
-                <span className="text-fg font-medium">
-                  Paksa HWUI pakai SkiaGL (cegah crash Vulkan di Mesa)
-                </span>
-                <span className="block text-muted">
-                  Tulis <code className="font-mono text-fg/80">ro.hwui.use_vulkan=false</code> dan{" "}
-                  <code className="font-mono text-fg/80">debug.hwui.renderer=skiagl</code> ke{" "}
-                  <code className="font-mono text-fg/80">vendor/build.prop</code>. Catatan: jika{" "}
-                  <code className="font-mono text-fg/80">system/product build.prop</code> sudah
-                  mengunci <code className="font-mono text-fg/80">ro.hwui.use_vulkan=true</code>,
-                  nilai <code className="font-mono text-fg/80">ro.*</code> bersifat{" "}
-                  <em>first-write-wins</em> (butuh <code className="font-mono text-fg/80">resetprop</code>{" "}
-                  lewat Magisk/KernelSU untuk menimpa <code className="font-mono text-fg/80">ro.hwui.use_vulkan</code>).
-                </span>
-              </span>
-            </label>
+            <p className="text-xs text-muted pt-2 border-t border-border/70">
+              HWUI otomatis memakai <strong className="text-fg font-medium">SkiaGL</strong> (
+              <code className="font-mono text-fg/80">ro.hwui.use_vulkan=false</code>,{" "}
+              <code className="font-mono text-fg/80">debug.hwui.renderer=skiagl</code>) agar tidak
+              crash.
+            </p>
           </div>
         </section>
 

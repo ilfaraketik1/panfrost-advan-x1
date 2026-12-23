@@ -210,7 +210,6 @@ private fun PatcherScreen(
 
     // Mesa options
     var loaderMode by remember { mutableStateOf(Patcher.LoaderMode.SIDE_BY_SIDE) }
-    var forceHwuiSkiagl by remember { mutableStateOf(true) }
 
     // R54 options
     var applyEglYuvProps by remember { mutableStateOf(true) }
@@ -521,6 +520,14 @@ private fun PatcherScreen(
                         enabled = !busy,
                         onClick = { openOcInputFilePicker() },
                     )
+                    FileRow(
+                        label = "Output vendor_boot.img",
+                        value = ocOutputName,
+                        placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
+                        buttonText = "Save as",
+                        enabled = !busy,
+                        onClick = { openOcOutputFilePicker() },
+                    )
 
                     val parsed = ocCtx
                     if (parsed != null) {
@@ -762,16 +769,6 @@ private fun PatcherScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                        FileRow(
-                            label = "Output vendor_boot.img",
-                            value = ocOutputName,
-                            placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
-                            buttonText = "Save as",
-                            enabled = !busy,
-                            onClick = { openOcOutputFilePicker() },
-                        )
                     }
                 }
             }
@@ -950,11 +947,16 @@ private fun PatcherScreen(
                                 )
                             }
                         }
-                        OptionCheckbox(
-                            label = "Paksa HWUI SkiaGL (ro.hwui.use_vulkan=false, skiagl)",
-                            checked = forceHwuiSkiagl,
-                            enabled = !busy,
-                            onCheckedChange = { forceHwuiSkiagl = it },
+                        Text(
+                            text = loaderMode.desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Text(
+                            text = "HWUI otomatis memakai SkiaGL (ro.hwui.use_vulkan=false, debug.hwui.renderer=skiagl) agar tidak crash.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
                         Text(
@@ -1148,7 +1150,7 @@ private fun PatcherScreen(
                                         legacyCompress = legacyCompress,
                                         timestamp = ts,
                                         loaderMode = loaderMode,
-                                        forceHwuiSkiagl = forceHwuiSkiagl,
+                                        forceHwuiSkiagl = true,
                                     )
                                     Patcher(context).run(inUri, targetOutput, pack) { line ->
                                         activity.runOnUiThread { logLines.add(line) }
@@ -1465,12 +1467,38 @@ private fun SettingsDialog(
                             linkText = "advan-x1-payload-r54",
                             onClick = { uriHandler.openUri(R54_PAYLOAD_REPO_URL) },
                         )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    shape = RoundedCornerShape(12.dp),
+                    tonalElevation = 2.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         Text(
-                            text = "Special thanks: @jesterface12 (jester) · @ImNotFatherDwag (Langit)",
+                            text = "Special Thanks",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = "Terima kasih atas kontribusi dan bantuannya untuk Advan X1.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        CreditPersonRow(handle = "@jesterface12", name = "jester")
+                        CreditPersonRow(handle = "@ImNotFatherDwag", name = "Langit")
                     }
                 }
             }
@@ -1505,6 +1533,34 @@ private fun SettingsLinkRow(
             fontFamily = FontFamily.Monospace,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun CreditPersonRow(
+    handle: String,
+    name: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = handle,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = name,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
