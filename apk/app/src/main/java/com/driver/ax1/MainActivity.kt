@@ -41,6 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
@@ -57,6 +58,7 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -75,6 +77,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,11 +91,15 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.driver.ax1.core.PatchResult
 import com.driver.ax1.core.Patcher
 import com.driver.ax1.core.R54Patcher
+import com.driver.ax1.core.RefreshPatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -126,7 +133,28 @@ private val LightPalette = lightColorScheme(
     outline = Color(0xFFDCDCE0),
 )
 
-private enum class DriverPage { MESA, R54 }
+private enum class DriverPage { MESA, R54, OC_PANEL }
+
+private data class OcPreset(val label: String, val hz: IntArray)
+
+private val OC_PRESETS_3 = listOf(
+    OcPreset("60/90/120 (Stok)", intArrayOf(60, 90, 120)),
+    OcPreset("60/120/144", intArrayOf(60, 120, 144)),
+    OcPreset("90/120/144", intArrayOf(90, 120, 144)),
+    OcPreset("60/120/165", intArrayOf(60, 120, 165)),
+)
+
+private val OC_PRESETS_4 = listOf(
+    OcPreset("30/60/90/120", intArrayOf(60, 90, 120, 30)),
+    OcPreset("30/60/120/144", intArrayOf(60, 120, 144, 30)),
+    OcPreset("45/60/90/120", intArrayOf(60, 90, 120, 45)),
+)
+
+private val OC_PRESETS_5 = listOf(
+    OcPreset("30/60/90/120/144", intArrayOf(60, 90, 120, 30, 144)),
+    OcPreset("30/60/90/120/165", intArrayOf(60, 90, 120, 30, 165)),
+    OcPreset("45/60/90/120/144", intArrayOf(60, 90, 120, 45, 144)),
+)
 
 private val EROFS_COMPRESSORS = listOf("none", "lz4", "lz4hc", "lzma", "deflate", "zstd")
 private const val DEFAULT_MESA_OUTPUT = "vendor_advan_x1_mesa.img"
@@ -191,6 +219,17 @@ private fun PatcherScreen(
     var verifyChecksums by remember { mutableStateOf(true) }
     var enforceStockMaliProps by remember { mutableStateOf(false) }
 
+    // OC Panel (vendor_boot) state
+    var ocInputUri by remember { mutableStateOf<Uri?>(null) }
+    var ocOutputUri by remember { mutableStateOf<Uri?>(null) }
+    var ocInputName by remember { mutableStateOf("") }
+    var ocOutputName by remember { mutableStateOf("") }
+    var ocCtx by remember { mutableStateOf<RefreshPatcher.VendorBootContext?>(null) }
+    var ocSlotMode by remember { mutableIntStateOf(3) }
+    // Internal order matches RefreshPatcher.patch: [slot1, slot2, slot3, slot0, slot4]
+    val ocSlots = remember { mutableStateListOf("60", "90", "120", "30", "144") }
+    val ocLogLines = remember { mutableStateListOf<String>() }
+
     // Shared EROFS options
     var advancedOpen by remember { mutableStateOf(false) }
     var compressionAlgo by remember { mutableStateOf("lz4") }
@@ -200,7 +239,11 @@ private fun PatcherScreen(
     var compressionMenuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
 
-    val defaultOutputFilename = if (activePage == DriverPage.MESA) DEFAULT_MESA_OUTPUT else DEFAULT_R54_OUTPUT
+    val defaultOutputFilename = when (activePage) {
+        DriverPage.MESA -> DEFAULT_MESA_OUTPUT
+        DriverPage.R54 -> DEFAULT_R54_OUTPUT
+        DriverPage.OC_PANEL -> buildOcOutputFilename(ocSlotMode, ocSlots)
+    }
 
     val pickInputLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -222,6 +265,62 @@ private fun PatcherScreen(
         outputUri = uri
         outputName = displayName(context, uri)
         logLines.add("Output dipilih: $outputName")
+    }
+
+    val pickOcInputLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val uri = data.data ?: return@rememberLauncherForActivityResult
+        tryPersistPermission(context, data, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val name = displayName(context, uri)
+        ocInputUri = uri
+        ocInputName = name
+        ocCtx = null
+        ocOutputUri = null
+        ocLogLines.clear()
+        ocLogLines.add("Membaca $name secara lokal di HP...")
+        busy = true
+        activity.lifecycleScope.launch {
+            val analyzed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Gagal membuka file vendor_boot.img.")
+                    RefreshPatcher.analyze(bytes)
+                }
+            }
+            busy = false
+            analyzed.onSuccess { parsed ->
+                ocCtx = parsed
+                ocSlotMode = parsed.slotMode
+                ocSlots[0] = parsed.cur[0].toString()
+                ocSlots[1] = parsed.cur[1].toString()
+                ocSlots[2] = parsed.cur[2].toString()
+                ocSlots[3] = parsed.curFourHz.toString()
+                ocSlots[4] = parsed.curFiveHz.toString()
+                ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
+                val unit = if (parsed.slotMode == 5) "mode" else "slot"
+                ocLogLines.add("OK: header vendor_boot v4 Advan X1 terdeteksi (${parsed.img.size} byte)")
+                ocLogLines.add("Modul panel: ${RefreshPatcher.KO_NAME} (${parsed.slotMode} $unit)")
+                ocLogLines.add(
+                    "Mode saat ini: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz · " +
+                        "Footer AVB: ${if (parsed.hasAvbFooter) "ada" else "tidak ada"}",
+                )
+            }.onFailure { err ->
+                ocLogLines.add("FAILED: ${err.message ?: "Gagal membaca vendor_boot.img."}")
+            }
+        }
+    }
+
+    val pickOcOutputLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data ?: return@rememberLauncherForActivityResult
+        val uri = data.data ?: return@rememberLauncherForActivityResult
+        tryPersistPermission(context, data, uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        ocOutputUri = uri
+        ocOutputName = displayName(context, uri)
+        ocLogLines.add("Output dipilih: $ocOutputName")
     }
 
     fun openInputFilePicker() {
@@ -273,6 +372,56 @@ private fun PatcherScreen(
         }
     }
 
+    fun openOcInputFilePicker() {
+        val openDoc = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickOcInputLauncher.launch(openDoc)
+            return
+        } catch (_: ActivityNotFoundException) {
+            ocLogLines.add("DocumentsUI tidak ditemukan, mencoba pemilih file alternatif...")
+        } catch (e: Exception) {
+            ocLogLines.add("Gagal membuka ACTION_OPEN_DOCUMENT: ${e.message}")
+        }
+
+        val getContent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            pickOcInputLauncher.launch(Intent.createChooser(getContent, "Pilih vendor_boot.img"))
+        } catch (e: Exception) {
+            ocLogLines.add("ERROR: Tidak ada File Manager yang tersedia (${e.message}).")
+        }
+    }
+
+    fun openOcOutputFilePicker() {
+        val suggested = buildOcOutputFilename(ocSlotMode, ocSlots)
+        val createDoc = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_TITLE, suggested)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+        }
+        try {
+            pickOcOutputLauncher.launch(createDoc)
+        } catch (_: ActivityNotFoundException) {
+            ocOutputUri = null
+            ocOutputName = suggested
+            ocLogLines.add("DocumentsUI tidak tersedia — hasil otomatis ke folder Download.")
+        } catch (e: Exception) {
+            ocOutputUri = null
+            ocOutputName = suggested
+            ocLogLines.add("Gagal membuka Save As (${e.message}) — hasil otomatis ke folder Download.")
+        }
+    }
+
     val scrollState = rememberScrollState()
 
     Column(
@@ -314,7 +463,7 @@ private fun PatcherScreen(
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 TabButton(
                     label = "Mesa Panfrost",
@@ -330,125 +479,29 @@ private fun PatcherScreen(
                     modifier = Modifier.weight(1f),
                     onClick = { activePage = DriverPage.R54 },
                 )
+                TabButton(
+                    label = "OC Panel",
+                    selected = activePage == DriverPage.OC_PANEL,
+                    enabled = !busy,
+                    modifier = Modifier.weight(1f),
+                    onClick = { activePage = DriverPage.OC_PANEL },
+                )
             }
         }
 
         Text(
             text = context.getString(
-                if (activePage == DriverPage.MESA) R.string.subtitle else R.string.subtitle_r54
+                when (activePage) {
+                    DriverPage.MESA -> R.string.subtitle
+                    DriverPage.R54 -> R.string.subtitle_r54
+                    DriverPage.OC_PANEL -> R.string.subtitle_oc
+                },
             ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(14.dp),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                FileRow(
-                    label = if (activePage == DriverPage.MESA) {
-                        "Input vendor.img (stok Advan X1)"
-                    } else {
-                        "Input vendor.img (stok Advan X1 r38p1)"
-                    },
-                    value = inputName,
-                    placeholder = "Ketuk untuk memilih vendor.img",
-                    buttonText = "Browse",
-                    enabled = !busy,
-                    onClick = { openInputFilePicker() },
-                )
-                FileRow(
-                    label = "Output vendor.img",
-                    value = outputName,
-                    placeholder = "Otomatis ke Download/$defaultOutputFilename",
-                    buttonText = "Save as",
-                    enabled = !busy,
-                    onClick = { openOutputFilePicker() },
-                )
-
-                if (activePage == DriverPage.MESA) {
-                    Text(
-                        text = "Mode loader grafis (vendor/build.prop)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Patcher.LoaderMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = loaderMode == mode,
-                                enabled = !busy,
-                                onClick = { loaderMode = mode },
-                                label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                ),
-                            )
-                        }
-                    }
-                    OptionCheckbox(
-                        label = "Paksa HWUI SkiaGL (ro.hwui.use_vulkan=false, skiagl)",
-                        checked = forceHwuiSkiagl,
-                        enabled = !busy,
-                        onCheckedChange = { forceHwuiSkiagl = it },
-                    )
-                } else {
-                    Text(
-                        text = "Opsi patch r54p1",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    OptionCheckbox(
-                        label = "Tambahkan 12 YUV bucket EGL ke vendor/build.prop",
-                        checked = applyEglYuvProps,
-                        enabled = !busy,
-                        onCheckedChange = { applyEglYuvProps = it },
-                    )
-                    OptionCheckbox(
-                        label = "Tambahkan 6 aturan SELinux file_contexts.add",
-                        checked = applySelinuxRules,
-                        enabled = !busy,
-                        onCheckedChange = { applySelinuxRules = it },
-                    )
-                    OptionCheckbox(
-                        label = "Verifikasi SHA-256 seluruh 6 library delta",
-                        checked = verifyChecksums,
-                        enabled = !busy,
-                        onCheckedChange = { verifyChecksums = it },
-                    )
-                    OptionCheckbox(
-                        label = "Pastikan properti loader stok Mali (meow / mali)",
-                        checked = enforceStockMaliProps,
-                        enabled = !busy,
-                        onCheckedChange = { enforceStockMaliProps = it },
-                    )
-                }
-            }
-        }
-
-        TextButton(
-            onClick = { advancedOpen = !advancedOpen },
-            enabled = !busy,
-            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = (if (advancedOpen) "▾ " else "▸ ") + "Opsi repack EROFS lanjutan",
-                color = MaterialTheme.colorScheme.onBackground,
-            )
-        }
-
-        AnimatedVisibility(visible = advancedOpen) {
+        if (activePage == DriverPage.OC_PANEL) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
@@ -457,227 +510,670 @@ private fun PatcherScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    ExposedDropdownMenuBox(
-                        expanded = compressionMenuOpen,
-                        onExpandedChange = { compressionMenuOpen = !compressionMenuOpen },
-                    ) {
-                        OutlinedTextField(
-                            value = compressionAlgo,
-                            onValueChange = {},
-                            readOnly = true,
-                            label = { Text("Kompresi EROFS") },
-                            trailingIcon = {
-                                ExposedDropdownMenuDefaults.TrailingIcon(expanded = compressionMenuOpen)
-                            },
-                            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                            modifier = Modifier
-                                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
-                                .fillMaxWidth(),
-                        )
-                        DropdownMenu(
-                            expanded = compressionMenuOpen,
-                            onDismissRequest = { compressionMenuOpen = false },
+                    FileRow(
+                        label = "Input vendor_boot.img (Advan X1 v4)",
+                        value = ocInputName,
+                        placeholder = "Ketuk untuk memilih vendor_boot.img",
+                        buttonText = "Browse",
+                        enabled = !busy,
+                        onClick = { openOcInputFilePicker() },
+                    )
+
+                    val parsed = ocCtx
+                    if (parsed != null) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            EROFS_COMPRESSORS.forEach { algo ->
-                                DropdownMenuItem(
-                                    text = { Text(if (algo == "none") "none (tanpa kompresi)" else algo) },
+                            Text(
+                                text = "Jumlah Slot Mode",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            TextButton(
+                                onClick = {
+                                    ocSlotMode = parsed.slotMode
+                                    ocSlots[0] = parsed.cur[0].toString()
+                                    ocSlots[1] = parsed.cur[1].toString()
+                                    ocSlots[2] = parsed.cur[2].toString()
+                                    ocSlots[3] = parsed.curFourHz.toString()
+                                    ocSlots[4] = parsed.curFiveHz.toString()
+                                    ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
+                                    ocOutputUri = null
+                                },
+                                enabled = !busy,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                val u = if (parsed.slotMode == 5) "mode" else "slot"
+                                Text(
+                                    text = "Reset asli (${parsed.slotMode} $u)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            listOf(
+                                3 to "3 Slot",
+                                4 to "4 Slot",
+                                5 to "5 Mode",
+                            ).forEach { (modeVal, label) ->
+                                TabButton(
+                                    label = label,
+                                    selected = ocSlotMode == modeVal,
+                                    enabled = !busy,
+                                    modifier = Modifier.weight(1f),
                                     onClick = {
-                                        compressionAlgo = algo
-                                        if (algo == "none" || algo == "lz4") {
-                                            compressionLevel = 0f
-                                        } else if (algo == "lz4hc" && compressionLevel == 0f) {
-                                            compressionLevel = 9f
-                                        }
-                                        compressionMenuOpen = false
+                                        ocSlotMode = modeVal
+                                        ocOutputName = buildOcOutputFilename(modeVal, ocSlots)
+                                        ocOutputUri = null
                                     },
                                 )
                             }
                         }
-                    }
 
-                    val levelEnabled = compressionAlgo != "none" && compressionAlgo != "lz4"
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Level",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f),
+                        val slotEntries = when (ocSlotMode) {
+                            5 -> listOf(
+                                Triple(3, "Slot 0", "Tambahan (awal ${parsed.curFourHz} Hz)"),
+                                Triple(0, "Slot 1", "Asli ${parsed.cur[0]} Hz (boot)"),
+                                Triple(1, "Slot 2", "Asli ${parsed.cur[1]} Hz"),
+                                Triple(2, "Slot 3", "Asli ${parsed.cur[2]} Hz"),
+                                Triple(4, "Slot 4", "Tambahan (awal ${parsed.curFiveHz} Hz)"),
                             )
-                            Text(
-                                text = compressionLevel.toInt().toString(),
-                                style = MaterialTheme.typography.bodyMedium,
+                            4 -> listOf(
+                                Triple(3, "Slot 0", "Tambahan (awal ${parsed.curFourHz} Hz)"),
+                                Triple(0, "Slot 1", "Asli ${parsed.cur[0]} Hz (boot)"),
+                                Triple(1, "Slot 2", "Asli ${parsed.cur[1]} Hz"),
+                                Triple(2, "Slot 3", "Asli ${parsed.cur[2]} Hz"),
+                            )
+                            else -> listOf(
+                                Triple(0, "Slot 1", "Asli ${parsed.cur[0]} Hz (boot)"),
+                                Triple(1, "Slot 2", "Asli ${parsed.cur[1]} Hz"),
+                                Triple(2, "Slot 3", "Asli ${parsed.cur[2]} Hz"),
                             )
                         }
-                        Slider(
-                            value = compressionLevel,
-                            onValueChange = { compressionLevel = it },
-                            enabled = !busy && levelEnabled,
-                            valueRange = 0f..9f,
-                            steps = 8,
-                        )
-                        Text(
-                            text = when (compressionAlgo) {
-                                "none" -> "Tanpa kompresi — ukuran image lebih besar"
-                                "lz4" -> "lz4 tidak memakai level; aman untuk kernel 5.10"
-                                else -> "0 = default mkfs.erofs, 9 = kompresi maksimal"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
 
-                    OptionCheckbox(
-                        label = "Mode kompatibel kernel 5.10 (-Elegacy-compress)",
-                        checked = compressionAlgo != "none" && legacyCompress,
-                        enabled = !busy && compressionAlgo != "none",
-                        onCheckedChange = { legacyCompress = it },
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(
-                            value = utcInput,
-                            onValueChange = { utcInput = it.filter { c -> c.isDigit() } },
-                            label = { Text("Fixed UTC timestamp") },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                utcInput = (System.currentTimeMillis() / 1000).toString()
-                            },
-                        ) { Text("Now") }
-                    }
-                }
-            }
-        }
-
-        Button(
-            onClick = {
-                val inUri = inputUri
-                if (inUri == null) {
-                    logLines.add("Pilih file input vendor.img terlebih dahulu.")
-                    return@Button
-                }
-                val ts = utcInput.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
-                val lvl = if (compressionAlgo == "none" || compressionAlgo == "lz4") {
-                    null
-                } else {
-                    compressionLevel.toInt().let { if (it == 0) null else it }
-                }
-                val targetName = defaultOutputFilename
-                busy = true
-                logLines.clear()
-                activity.lifecycleScope.launch {
-                    val targetOutput = outputUri ?: withContext(Dispatchers.IO) {
-                        createDefaultDownloadOutput(context, targetName)
-                    }
-                    if (targetOutput == null) {
-                        busy = false
-                        logLines.add("FAILED: Tidak bisa membuat file output di folder Download.")
-                        return@launch
-                    }
-                    val savedLabel = if (outputUri != null) {
-                        outputName.ifBlank { targetName }
-                    } else {
-                        "Download/$targetName"
-                    }
-
-                    val result = withContext(Dispatchers.IO) {
-                        runCatching {
-                            if (activePage == DriverPage.MESA) {
-                                val pack = Patcher.PackOptions(
-                                    erofsCompression = compressionAlgo,
-                                    erofsLevel = lvl,
-                                    legacyCompress = legacyCompress,
-                                    timestamp = ts,
-                                    loaderMode = loaderMode,
-                                    forceHwuiSkiagl = forceHwuiSkiagl,
-                                )
-                                Patcher(context).run(inUri, targetOutput, pack) { line ->
-                                    logLines.add(line)
-                                }
-                            } else {
-                                val opts = R54Patcher.Options(
-                                    erofsCompression = compressionAlgo,
-                                    erofsLevel = lvl,
-                                    legacyCompress = legacyCompress,
-                                    timestamp = ts,
-                                    applySelinuxRules = applySelinuxRules,
-                                    applyEglYuvProps = applyEglYuvProps,
-                                    verifyChecksums = verifyChecksums,
-                                    enforceStockMaliProps = enforceStockMaliProps,
-                                )
-                                R54Patcher(context).run(inUri, targetOutput, opts) { line ->
-                                    logLines.add(line)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            slotEntries.forEach { (idx, title, subtitle) ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            OutlinedTextField(
+                                                value = ocSlots[idx],
+                                                onValueChange = { raw ->
+                                                    var clean = raw.filter { it.isDigit() }.take(3)
+                                                    val num = clean.toIntOrNull()
+                                                    if (num != null && num > RefreshPatcher.MAX_REFRESH_HZ) {
+                                                        clean = RefreshPatcher.MAX_REFRESH_HZ.toString()
+                                                    }
+                                                    ocSlots[idx] = clean
+                                                    ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots)
+                                                    ocOutputUri = null
+                                                },
+                                                singleLine = true,
+                                                enabled = !busy,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFamily = FontFamily.Monospace,
+                                                    textAlign = TextAlign.Center,
+                                                ),
+                                                modifier = Modifier.width(78.dp),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Hz",
+                                                fontFamily = FontFamily.Monospace,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                    busy = false
-                    result.onSuccess { meta: PatchResult ->
-                        val actualFileName = outputName.ifBlank { targetName }
-                        logLines.add("")
-                        logLines.add(
-                            "SELESAI — ${meta.outputSize} byte disimpan ke $savedLabel " +
-                                "(${meta.overlaidCount} lib64, ${meta.seLinuxEntriesAdded} SELinux, " +
-                                "mode ${meta.loaderMode})."
+
+                        val presets = when (ocSlotMode) {
+                            5 -> OC_PRESETS_5
+                            4 -> OC_PRESETS_4
+                            else -> OC_PRESETS_3
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            presets.forEach { preset ->
+                                FilterChip(
+                                    selected = false,
+                                    enabled = !busy,
+                                    onClick = {
+                                        for (i in preset.hz.indices) {
+                                            ocSlots[i] = preset.hz[i].toString()
+                                        }
+                                        ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots)
+                                        ocOutputUri = null
+                                    },
+                                    label = {
+                                        Text(
+                                            text = preset.label,
+                                            fontFamily = FontFamily.Monospace,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Semua angka harus berbeda (${RefreshPatcher.MIN_REFRESH_HZ}–${RefreshPatcher.MAX_REFRESH_HZ} Hz). " +
+                                "Slot 1 adalah mode saat boot. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan (overclock). " +
+                                "Simpan backup vendor_boot.img asli.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        logLines.add(
-                            "Flash via fastboot: fastboot flash vendor $actualFileName"
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        FileRow(
+                            label = "Output vendor_boot.img",
+                            value = ocOutputName,
+                            placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
+                            buttonText = "Save as",
+                            enabled = !busy,
+                            onClick = { openOcOutputFilePicker() },
                         )
-                        logLines.add(
-                            "Via recovery: pilih vendor hasil patch ($actualFileName) lalu centang bagian vendor img."
-                        )
-                        logLines.add(
-                            "Catatan: pastikan bootloader unlocked dan vbmeta verity nonaktif."
-                        )
-                    }.onFailure { e ->
-                        logLines.add("")
-                        logLines.add("FAILED: ${e.message}")
                     }
                 }
-            },
-            enabled = !busy && inputUri != null,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor = MaterialTheme.colorScheme.surface,
-                disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp),
-        ) {
-            Text(
-                text = if (busy) {
-                    context.getString(R.string.patching)
-                } else {
-                    context.getString(if (activePage == DriverPage.MESA) R.string.patch else R.string.patch_r54)
-                },
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
+            }
 
-        Box(modifier = Modifier.height(6.dp)) {
-            if (busy) {
-                LinearProgressIndicator(
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth(),
+            Button(
+                onClick = {
+                    val parsed = ocCtx
+                    if (parsed == null) {
+                        ocLogLines.add("Pilih file input vendor_boot.img terlebih dahulu.")
+                        return@Button
+                    }
+                    val hz = IntArray(ocSlotMode) { i -> ocSlots[i].toIntOrNull() ?: 0 }
+                    if (hz.any { it < RefreshPatcher.MIN_REFRESH_HZ || it > RefreshPatcher.MAX_REFRESH_HZ }) {
+                        ocLogLines.add(
+                            "FAILED: Semua slot harus bilangan bulat antara ${RefreshPatcher.MIN_REFRESH_HZ}–${RefreshPatcher.MAX_REFRESH_HZ} Hz.",
+                        )
+                        return@Button
+                    }
+                    if (hz.toSet().size != hz.size) {
+                        ocLogLines.add("FAILED: Semua angka refresh rate harus berbeda satu sama lain.")
+                        return@Button
+                    }
+
+                    val targetName = ocOutputName.trim()
+                        .ifBlank { buildOcOutputFilename(ocSlotMode, ocSlots) }
+                        .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                    val unit = if (ocSlotMode == 5) "mode" else "slot"
+                    val prevUnit = if (parsed.slotMode == 5) "mode" else "slot"
+                    val orderedDisplay = when (ocSlotMode) {
+                        5 -> listOf(hz[3], hz[0], hz[1], hz[2], hz[4])
+                        4 -> listOf(hz[3], hz[0], hz[1], hz[2])
+                        else -> listOf(hz[0], hz[1], hz[2])
+                    }
+
+                    busy = true
+                    ocLogLines.clear()
+                    ocLogLines.add("target: Advan X1 panel ICNL9922 (BOE678) · $ocSlotMode $unit")
+                    ocLogLines.add(
+                        "mode asli: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz (${parsed.slotMode} $prevUnit) " +
+                            "-> target: ${orderedDisplay.joinToString(" / ")} Hz ($ocSlotMode $unit)",
+                    )
+
+                    activity.lifecycleScope.launch {
+                        val targetOutput = ocOutputUri ?: withContext(Dispatchers.IO) {
+                            createDefaultDownloadOutput(context, targetName)
+                        }
+                        if (targetOutput == null) {
+                            busy = false
+                            ocLogLines.add("FAILED: Tidak bisa membuat file output di folder Download.")
+                            return@launch
+                        }
+                        val savedLabel = if (ocOutputUri != null) targetName else "Download/$targetName"
+
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val res = RefreshPatcher.patch(parsed, hz) { line ->
+                                    activity.runOnUiThread { ocLogLines.add(line) }
+                                }
+                                context.contentResolver.openOutputStream(targetOutput, "wt")?.use { out ->
+                                    out.write(res.out)
+                                    out.flush()
+                                } ?: throw IllegalStateException("Gagal menulis file output.")
+                                res
+                            }
+                        }
+
+                        busy = false
+                        result.onSuccess { res ->
+                            ocLogLines.add("")
+                            ocLogLines.add("SELESAI — Mode baru: ${res.orderedHz.joinToString(" / ")} Hz")
+                            for (v in res.info) {
+                                val warn = if (v.vfp > 4095) " (peringatan: VFP > 4095)" else ""
+                                ocLogLines.add("  ${v.slotLabel}: ${v.hz} Hz | VFP ${v.vfp} | clock mode ${v.clock} kHz$warn")
+                            }
+                            val dr = res.info.first().dr
+                            val drNote = if (res.factor > 1.0) " → dinaikkan di semua slot" else " (bawaan stok)"
+                            ocLogLines.add("  Data rate DSI: $dr Mbps (PLL ${Math.round(dr / 2.0)})$drNote")
+                            ocLogLines.add("Disimpan ke: $savedLabel (${res.out.size} byte)")
+                            ocLogLines.add("Flash via fastboot: fastboot flash vendor_boot $targetName")
+                        }.onFailure { err ->
+                            ocLogLines.add("")
+                            ocLogLines.add("FAILED: ${err.message ?: "Patch vendor_boot gagal."}")
+                        }
+                    }
+                },
+                enabled = !busy && ocCtx != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surface,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+            ) {
+                Text(
+                    text = if (busy) {
+                        context.getString(R.string.patching)
+                    } else {
+                        context.getString(R.string.patch_oc)
+                    },
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
-        }
 
-        LogPanel(
-            logLines = logLines,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(260.dp),
-        )
+            Box(modifier = Modifier.height(6.dp)) {
+                if (busy) {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            LogPanel(
+                logLines = ocLogLines,
+                placeholder = "Log proses OC panel (vendor_boot) akan muncul di sini.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp),
+            )
+        } else {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(14.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FileRow(
+                        label = if (activePage == DriverPage.MESA) {
+                            "Input vendor.img (stok Advan X1)"
+                        } else {
+                            "Input vendor.img (stok Advan X1 r38p1)"
+                        },
+                        value = inputName,
+                        placeholder = "Ketuk untuk memilih vendor.img",
+                        buttonText = "Browse",
+                        enabled = !busy,
+                        onClick = { openInputFilePicker() },
+                    )
+                    FileRow(
+                        label = "Output vendor.img",
+                        value = outputName,
+                        placeholder = "Otomatis ke Download/$defaultOutputFilename",
+                        buttonText = "Save as",
+                        enabled = !busy,
+                        onClick = { openOutputFilePicker() },
+                    )
+
+                    if (activePage == DriverPage.MESA) {
+                        Text(
+                            text = "Mode loader grafis (vendor/build.prop)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Patcher.LoaderMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = loaderMode == mode,
+                                    enabled = !busy,
+                                    onClick = { loaderMode = mode },
+                                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                )
+                            }
+                        }
+                        OptionCheckbox(
+                            label = "Paksa HWUI SkiaGL (ro.hwui.use_vulkan=false, skiagl)",
+                            checked = forceHwuiSkiagl,
+                            enabled = !busy,
+                            onCheckedChange = { forceHwuiSkiagl = it },
+                        )
+                    } else {
+                        Text(
+                            text = "Opsi patch r54p1",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        OptionCheckbox(
+                            label = "Tambahkan 12 YUV bucket EGL ke vendor/build.prop",
+                            checked = applyEglYuvProps,
+                            enabled = !busy,
+                            onCheckedChange = { applyEglYuvProps = it },
+                        )
+                        OptionCheckbox(
+                            label = "Tambahkan 6 aturan SELinux file_contexts.add",
+                            checked = applySelinuxRules,
+                            enabled = !busy,
+                            onCheckedChange = { applySelinuxRules = it },
+                        )
+                        OptionCheckbox(
+                            label = "Verifikasi SHA-256 seluruh 6 library delta",
+                            checked = verifyChecksums,
+                            enabled = !busy,
+                            onCheckedChange = { verifyChecksums = it },
+                        )
+                        OptionCheckbox(
+                            label = "Pastikan properti loader stok Mali (meow / mali)",
+                            checked = enforceStockMaliProps,
+                            enabled = !busy,
+                            onCheckedChange = { enforceStockMaliProps = it },
+                        )
+                    }
+                }
+            }
+
+            TextButton(
+                onClick = { advancedOpen = !advancedOpen },
+                enabled = !busy,
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = (if (advancedOpen) "▾ " else "▸ ") + "Opsi repack EROFS lanjutan",
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+
+            AnimatedVisibility(visible = advancedOpen) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ExposedDropdownMenuBox(
+                            expanded = compressionMenuOpen,
+                            onExpandedChange = { compressionMenuOpen = !compressionMenuOpen },
+                        ) {
+                            OutlinedTextField(
+                                value = compressionAlgo,
+                                onValueChange = {},
+                                readOnly = true,
+                                label = { Text("Kompresi EROFS") },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = compressionMenuOpen)
+                                },
+                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
+                                    .fillMaxWidth(),
+                            )
+                            DropdownMenu(
+                                expanded = compressionMenuOpen,
+                                onDismissRequest = { compressionMenuOpen = false },
+                            ) {
+                                EROFS_COMPRESSORS.forEach { algo ->
+                                    DropdownMenuItem(
+                                        text = { Text(if (algo == "none") "none (tanpa kompresi)" else algo) },
+                                        onClick = {
+                                            compressionAlgo = algo
+                                            if (algo == "none" || algo == "lz4") {
+                                                compressionLevel = 0f
+                                            } else if (algo == "lz4hc" && compressionLevel == 0f) {
+                                                compressionLevel = 9f
+                                            }
+                                            compressionMenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        val levelEnabled = compressionAlgo != "none" && compressionAlgo != "lz4"
+                        Column {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Level",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    text = compressionLevel.toInt().toString(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                            }
+                            Slider(
+                                value = compressionLevel,
+                                onValueChange = { compressionLevel = it },
+                                enabled = !busy && levelEnabled,
+                                valueRange = 0f..9f,
+                                steps = 8,
+                            )
+                            Text(
+                                text = when (compressionAlgo) {
+                                    "none" -> "Tanpa kompresi — ukuran image lebih besar"
+                                    "lz4" -> "lz4 tidak memakai level; aman untuk kernel 5.10"
+                                    else -> "0 = default mkfs.erofs, 9 = kompresi maksimal"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        OptionCheckbox(
+                            label = "Mode kompatibel kernel 5.10 (-Elegacy-compress)",
+                            checked = compressionAlgo != "none" && legacyCompress,
+                            enabled = !busy && compressionAlgo != "none",
+                            onCheckedChange = { legacyCompress = it },
+                        )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = utcInput,
+                                onValueChange = { utcInput = it.filter { c -> c.isDigit() } },
+                                label = { Text("Fixed UTC timestamp") },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    utcInput = (System.currentTimeMillis() / 1000).toString()
+                                },
+                            ) { Text("Now") }
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    val inUri = inputUri
+                    if (inUri == null) {
+                        logLines.add("Pilih file input vendor.img terlebih dahulu.")
+                        return@Button
+                    }
+                    val ts = utcInput.trim().takeIf { it.isNotEmpty() }?.toLongOrNull()
+                    val lvl = if (compressionAlgo == "none" || compressionAlgo == "lz4") {
+                        null
+                    } else {
+                        compressionLevel.toInt().let { if (it == 0) null else it }
+                    }
+                    val targetName = defaultOutputFilename
+                    busy = true
+                    logLines.clear()
+                    activity.lifecycleScope.launch {
+                        val targetOutput = outputUri ?: withContext(Dispatchers.IO) {
+                            createDefaultDownloadOutput(context, targetName)
+                        }
+                        if (targetOutput == null) {
+                            busy = false
+                            logLines.add("FAILED: Tidak bisa membuat file output di folder Download.")
+                            return@launch
+                        }
+                        val savedLabel = if (outputUri != null) {
+                            outputName.ifBlank { targetName }
+                        } else {
+                            "Download/$targetName"
+                        }
+
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                if (activePage == DriverPage.MESA) {
+                                    val pack = Patcher.PackOptions(
+                                        erofsCompression = compressionAlgo,
+                                        erofsLevel = lvl,
+                                        legacyCompress = legacyCompress,
+                                        timestamp = ts,
+                                        loaderMode = loaderMode,
+                                        forceHwuiSkiagl = forceHwuiSkiagl,
+                                    )
+                                    Patcher(context).run(inUri, targetOutput, pack) { line ->
+                                        activity.runOnUiThread { logLines.add(line) }
+                                    }
+                                } else {
+                                    val opts = R54Patcher.Options(
+                                        erofsCompression = compressionAlgo,
+                                        erofsLevel = lvl,
+                                        legacyCompress = legacyCompress,
+                                        timestamp = ts,
+                                        applySelinuxRules = applySelinuxRules,
+                                        applyEglYuvProps = applyEglYuvProps,
+                                        verifyChecksums = verifyChecksums,
+                                        enforceStockMaliProps = enforceStockMaliProps,
+                                    )
+                                    R54Patcher(context).run(inUri, targetOutput, opts) { line ->
+                                        activity.runOnUiThread { logLines.add(line) }
+                                    }
+                                }
+                            }
+                        }
+                        busy = false
+                        result.onSuccess { meta: PatchResult ->
+                            val actualFileName = outputName.ifBlank { targetName }
+                            logLines.add("")
+                            logLines.add(
+                                "SELESAI — ${meta.outputSize} byte disimpan ke $savedLabel " +
+                                    "(${meta.overlaidCount} lib64, ${meta.seLinuxEntriesAdded} SELinux, " +
+                                    "mode ${meta.loaderMode}).",
+                            )
+                            logLines.add(
+                                "Flash via fastboot: fastboot flash vendor $actualFileName",
+                            )
+                            logLines.add(
+                                "Via recovery: pilih vendor hasil patch ($actualFileName) lalu centang bagian vendor img.",
+                            )
+                            logLines.add(
+                                "Catatan: pastikan bootloader unlocked dan vbmeta verity nonaktif.",
+                            )
+                        }.onFailure { e ->
+                            logLines.add("")
+                            logLines.add("FAILED: ${e.message}")
+                        }
+                    }
+                },
+                enabled = !busy && inputUri != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    disabledContainerColor = MaterialTheme.colorScheme.surface,
+                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+            ) {
+                Text(
+                    text = if (busy) {
+                        context.getString(R.string.patching)
+                    } else {
+                        context.getString(if (activePage == DriverPage.MESA) R.string.patch else R.string.patch_r54)
+                    },
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            Box(modifier = Modifier.height(6.dp)) {
+                if (busy) {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            LogPanel(
+                logLines = logLines,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp),
+            )
+        }
 
         CreditsRow(activePage)
     }
@@ -717,6 +1213,8 @@ private fun TabButton(
         ) {
             Text(
                 text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) {
@@ -813,44 +1311,74 @@ private fun FileRow(
 @Composable
 private fun CreditsRow(activePage: DriverPage) {
     val uriHandler = LocalUriHandler.current
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        TextButton(
-            onClick = {
-                uriHandler.openUri(
-                    if (activePage == DriverPage.MESA) MESA_PAYLOAD_REPO_URL else R54_PAYLOAD_REPO_URL
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            if (activePage == DriverPage.OC_PANEL) {
+                Text(
+                    text = "Panel target: ICNL9922 (BOE678) · vendor_boot v4",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
-            },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            Text(
-                text = if (activePage == DriverPage.MESA) {
-                    "Payload: mesa-advan-x1"
-                } else {
-                    "Payload: advan-x1-payload-r54"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            } else {
+                TextButton(
+                    onClick = {
+                        uriHandler.openUri(
+                            if (activePage == DriverPage.MESA) MESA_PAYLOAD_REPO_URL else R54_PAYLOAD_REPO_URL,
+                        )
+                    },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (activePage == DriverPage.MESA) {
+                            "Payload: mesa-advan-x1"
+                        } else {
+                            "Payload: advan-x1-payload-r54"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            TextButton(
+                onClick = { uriHandler.openUri(PATCHER_REPO_URL) },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_github),
+                    contentDescription = "GitHub",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.height(14.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "ilfaraketik1",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        TextButton(
-            onClick = { uriHandler.openUri(PATCHER_REPO_URL) },
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_github),
-                contentDescription = "GitHub",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.height(14.dp),
-            )
-            Spacer(Modifier.width(6.dp))
+        if (activePage == DriverPage.OC_PANEL) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Text(
-                text = "ilfaraketik1",
+                text = "Special thanks to @jesterface12 (jester) · @ImNotFatherDwag (Langit)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
             )
         }
     }
@@ -931,6 +1459,7 @@ private fun SettingsDialog(
 @Composable
 private fun LogPanel(
     logLines: SnapshotStateList<String>,
+    placeholder: String = "Log proses patch akan muncul di sini.",
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
@@ -947,7 +1476,7 @@ private fun LogPanel(
     ) {
         if (logLines.isEmpty()) {
             Text(
-                text = "Log proses patch akan muncul di sini.",
+                text = placeholder,
                 fontFamily = FontFamily.Monospace,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1010,5 +1539,19 @@ private fun displayName(context: Context, uri: Uri): String {
         } ?: uri.toString()
     } catch (_: Exception) {
         uri.toString()
+    }
+}
+
+private fun buildOcOutputFilename(mode: Int, slots: List<String>): String {
+    val ordered = when (mode) {
+        5 -> listOf(slots[3], slots[0], slots[1], slots[2], slots[4])
+        4 -> listOf(slots[3], slots[0], slots[1], slots[2])
+        else -> listOf(slots[0], slots[1], slots[2])
+    }
+    val nums = ordered.map { it.toIntOrNull() }
+    return if (nums.all { it != null && it in RefreshPatcher.MIN_REFRESH_HZ..RefreshPatcher.MAX_REFRESH_HZ }) {
+        "vendor_boot_advanx1_${nums.joinToString("-")}hz.img"
+    } else {
+        "vendor_boot_advanx1_oc.img"
     }
 }

@@ -32,6 +32,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AX1Driver"
+        android:largeHeap="true"
         android:extractNativeLibs="true">
         <activity
             android:name=".MainActivity"
