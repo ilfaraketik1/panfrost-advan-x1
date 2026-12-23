@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Download, RotateCcw } from "lucide-react";
 import {
   KO_NAME,
+  MAX_REFRESH_HZ,
+  MIN_REFRESH_HZ,
   type RefreshPatchResult,
   type VendorBootContext,
   analyzeVendorBoot,
@@ -9,17 +11,40 @@ import {
 } from "./refreshPatcher.ts";
 import { formatBytes } from "./shared.ts";
 
-const PRESETS: Array<{ label: string; hz: [number, number, number] }> = [
+type SlotMode = "3" | "4" | "5";
+type SlotTuple = [string, string, string, string, string];
+
+const PRESETS_3: Array<{ label: string; hz: [number, number, number] }> = [
   { label: "60 / 90 / 120 Hz (Stok)", hz: [60, 90, 120] },
   { label: "60 / 120 / 144 Hz", hz: [60, 120, 144] },
   { label: "90 / 120 / 144 Hz", hz: [90, 120, 144] },
   { label: "60 / 120 / 165 Hz", hz: [60, 120, 165] },
 ];
 
+const PRESETS_4: Array<{ label: string; hz: [number, number, number, number] }> = [
+  { label: "30 / 60 / 90 / 120 Hz", hz: [60, 90, 120, 30] },
+  { label: "30 / 60 / 120 / 144 Hz", hz: [60, 120, 144, 30] },
+  { label: "45 / 60 / 90 / 120 Hz", hz: [60, 90, 120, 45] },
+];
+
+const PRESETS_5: Array<{ label: string; hz: [number, number, number, number, number] }> = [
+  { label: "30 / 60 / 90 / 120 / 144 Hz", hz: [60, 90, 120, 30, 144] },
+  { label: "30 / 60 / 90 / 120 / 165 Hz", hz: [60, 90, 120, 30, 165] },
+  { label: "45 / 60 / 90 / 120 / 144 Hz", hz: [60, 90, 120, 45, 144] },
+];
+
+function getOrderedCurrentHz(ctx: VendorBootContext): number[] {
+  if (ctx.slotMode === 5) return [ctx.curFourHz, ...ctx.cur, ctx.curFiveHz];
+  if (ctx.slotMode === 4) return [ctx.curFourHz, ...ctx.cur];
+  return [...ctx.cur];
+}
+
 export default function RefreshPatcherPage() {
   const [inputFile, setInputFile] = useState<File | null>(null);
   const [ctx, setCtx] = useState<VendorBootContext | null>(null);
-  const [slots, setSlots] = useState<[string, string, string]>(["60", "90", "120"]);
+  const [slotMode, setSlotMode] = useState<SlotMode>("3");
+  // Internal order matches patchVendorBoot: [slot1, slot2, slot3, slot0, slot4]
+  const [slots, setSlots] = useState<SlotTuple>(["60", "90", "120", "30", "144"]);
   const [outputName, setOutputName] = useState("");
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -51,6 +76,20 @@ export default function RefreshPatcherPage() {
     setLogLines((prev) => [...prev, line]);
   };
 
+  const buildFilename = (mode: SlotMode, nextSlots: SlotTuple): string => {
+    const ordered =
+      mode === "5"
+        ? [nextSlots[3], nextSlots[0], nextSlots[1], nextSlots[2], nextSlots[4]]
+        : mode === "4"
+          ? [nextSlots[3], nextSlots[0], nextSlots[1], nextSlots[2]]
+          : [nextSlots[0], nextSlots[1], nextSlots[2]];
+    const nums = ordered.map((v) => Number(v));
+    if (nums.every((n) => Number.isInteger(n) && n >= MIN_REFRESH_HZ && n <= MAX_REFRESH_HZ)) {
+      return `vendor_boot_advanx1_${nums.join("-")}hz.img`;
+    }
+    return "vendor_boot_advanx1_oc.img";
+  };
+
   const handleSelectFile = async (file: File | undefined) => {
     if (!file) return;
     setInputFile(file);
@@ -66,15 +105,28 @@ export default function RefreshPatcherPage() {
     try {
       const buf = await file.arrayBuffer();
       const parsed = analyzeVendorBoot(buf);
+      const detectedMode: SlotMode = String(parsed.slotMode) as SlotMode;
+      const nextSlots: SlotTuple = [
+        String(parsed.cur[0]),
+        String(parsed.cur[1]),
+        String(parsed.cur[2]),
+        String(parsed.curFourHz),
+        String(parsed.curFiveHz),
+      ];
       setCtx(parsed);
-      setSlots([String(parsed.cur[0]), String(parsed.cur[1]), String(parsed.cur[2])]);
-      setOutputName(`vendor_boot_${parsed.cur.join("-")}hz.img`);
+      setSlotMode(detectedMode);
+      setSlots(nextSlots);
+      setOutputName(buildFilename(detectedMode, nextSlots));
       setProgress(0);
       setStageLabel("");
-      appendLog(`OK: header vendor_boot v4 terdeteksi (${formatBytes(parsed.img.length)})`);
-      appendLog(`Modul panel: ${KO_NAME}`);
+
+      const currentOrder = getOrderedCurrentHz(parsed);
+      appendLog(`OK: header vendor_boot v4 Advan X1 terdeteksi (${formatBytes(parsed.img.length)})`);
       appendLog(
-        `Mode saat ini: ${parsed.cur.join(" / ")} Hz · Footer AVB: ${parsed.hasAvbFooter ? "ada" : "tidak ada"}`,
+        `Modul panel: ${KO_NAME} (${detectedMode} ${detectedMode === "5" ? "mode" : "slot"})`,
+      );
+      appendLog(
+        `Mode saat ini: ${currentOrder.join(" / ")} Hz · Footer AVB: ${parsed.hasAvbFooter ? "ada" : "tidak ada"}`,
       );
     } catch (err) {
       const msg = (err as Error).message || "Gagal membaca vendor_boot.img.";
@@ -87,52 +139,135 @@ export default function RefreshPatcherPage() {
     }
   };
 
-  const updateSlot = (index: 0 | 1 | 2, rawValue: string) => {
-    const clean = rawValue.replace(/\D/g, "").slice(0, 3);
+  const handleModeChange = (nextMode: SlotMode) => {
+    setSlotMode(nextMode);
+    setDoneState(null);
+    setErrorMsg(null);
+    setOutputName(buildFilename(nextMode, slots));
+  };
+
+  const updateSlot = (index: 0 | 1 | 2 | 3 | 4, rawValue: string) => {
+    let clean = rawValue.replace(/\D/g, "").slice(0, 3);
+    if (clean !== "" && Number(clean) > MAX_REFRESH_HZ) {
+      clean = String(MAX_REFRESH_HZ);
+    }
     setSlots((prev) => {
-      const next: [string, string, string] = [prev[0], prev[1], prev[2]];
+      const next: SlotTuple = [prev[0], prev[1], prev[2], prev[3], prev[4]];
       next[index] = clean;
       if (ctx) {
-        const parsed = next.map((v) => (v ? Number(v) : 0));
-        if (parsed.every((v) => v >= 1 && v <= 240)) {
-          setOutputName(`vendor_boot_${parsed.join("-")}hz.img`);
-        }
+        setOutputName(buildFilename(slotMode, next));
       }
       return next;
     });
   };
 
-  const applyPreset = (hz: [number, number, number]) => {
-    setSlots([String(hz[0]), String(hz[1]), String(hz[2])]);
-    setOutputName(`vendor_boot_${hz.join("-")}hz.img`);
+  const applyPreset3 = (hz: [number, number, number]) => {
+    const next: SlotTuple = [
+      String(hz[0]),
+      String(hz[1]),
+      String(hz[2]),
+      slots[3] || "30",
+      slots[4] || "144",
+    ];
+    setSlots(next);
+    setOutputName(buildFilename("3", next));
+    setErrorMsg(null);
+  };
+
+  const applyPreset4 = (hz: [number, number, number, number]) => {
+    const next: SlotTuple = [
+      String(hz[0]),
+      String(hz[1]),
+      String(hz[2]),
+      String(hz[3]),
+      slots[4] || "144",
+    ];
+    setSlots(next);
+    setOutputName(buildFilename("4", next));
+    setErrorMsg(null);
+  };
+
+  const applyPreset5 = (hz: [number, number, number, number, number]) => {
+    const next: SlotTuple = [
+      String(hz[0]),
+      String(hz[1]),
+      String(hz[2]),
+      String(hz[3]),
+      String(hz[4]),
+    ];
+    setSlots(next);
+    setOutputName(buildFilename("5", next));
+    setErrorMsg(null);
+  };
+
+  const resetToDetected = () => {
+    if (!ctx) return;
+    const mode: SlotMode = String(ctx.slotMode) as SlotMode;
+    const next: SlotTuple = [
+      String(ctx.cur[0]),
+      String(ctx.cur[1]),
+      String(ctx.cur[2]),
+      String(ctx.curFourHz),
+      String(ctx.curFiveHz),
+    ];
+    setSlotMode(mode);
+    setSlots(next);
+    setOutputName(buildFilename(mode, next));
     setErrorMsg(null);
   };
 
   const runPatch = async () => {
     if (busy || !ctx) return;
-    const hz = [Number(slots[0]), Number(slots[1]), Number(slots[2])] as [number, number, number];
-    if (hz.some((h) => !Number.isInteger(h) || h < 1 || h > 240)) {
-      setErrorMsg("Semua slot refresh rate harus berupa bilangan bulat antara 1 sampai 240 Hz.");
+    const hz =
+      slotMode === "5"
+        ? ([
+            Number(slots[0]),
+            Number(slots[1]),
+            Number(slots[2]),
+            Number(slots[3]),
+            Number(slots[4]),
+          ] as [number, number, number, number, number])
+        : slotMode === "4"
+          ? ([Number(slots[0]), Number(slots[1]), Number(slots[2]), Number(slots[3])] as [
+              number,
+              number,
+              number,
+              number,
+            ])
+          : ([Number(slots[0]), Number(slots[1]), Number(slots[2])] as [number, number, number]);
+
+    if (hz.some((h) => !Number.isInteger(h) || h < MIN_REFRESH_HZ || h > MAX_REFRESH_HZ)) {
+      setErrorMsg(
+        `Semua slot refresh rate harus berupa bilangan bulat antara ${MIN_REFRESH_HZ} sampai ${MAX_REFRESH_HZ} Hz.`,
+      );
       return;
     }
-    if (new Set(hz).size !== 3) {
-      setErrorMsg("Tiga angka refresh rate harus berbeda satu sama lain.");
+    if (new Set(hz).size !== hz.length) {
+      setErrorMsg("Semua angka refresh rate harus berbeda satu sama lain.");
       return;
     }
 
-    const fileName = (outputName.trim() || `vendor_boot_${hz.join("-")}hz.img`).replace(
-      /[^a-zA-Z0-9._-]/g,
-      "_",
-    );
+    const orderedDisplay =
+      slotMode === "5"
+        ? [hz[3], hz[0], hz[1], hz[2], hz[4]]
+        : slotMode === "4"
+          ? [hz[3], hz[0], hz[1], hz[2]]
+          : [...hz];
+    const defaultName = `vendor_boot_advanx1_${orderedDisplay.join("-")}hz.img`;
+    const fileName = (outputName.trim() || defaultName).replace(/[^a-zA-Z0-9._-]/g, "_");
 
     setBusy(true);
     setErrorMsg(null);
     setDoneState(null);
     setProgress(35);
     setStageLabel("Memodifikasi timing & mengemas ulang LZ4...");
+
+    const prevOrder = getOrderedCurrentHz(ctx);
+    const prevUnit = ctx.slotMode === 5 ? "mode" : "slot";
+    const nextUnit = slotMode === "5" ? "mode" : "slot";
     setLogLines([
-      `target: Advan X1 panel ICNL9922 (BOE678) di vendor_boot`,
-      `mode asli: ${ctx.cur.join(" / ")} Hz -> target: ${hz.join(" / ")} Hz`,
+      `target: Advan X1 panel ICNL9922 (BOE678) · ${slotMode} ${nextUnit}`,
+      `mode asli: ${prevOrder.join(" / ")} Hz (${ctx.slotMode} ${prevUnit}) -> target: ${orderedDisplay.join(" / ")} Hz (${slotMode} ${nextUnit})`,
     ]);
 
     await new Promise((r) => setTimeout(r, 20));
@@ -147,14 +282,14 @@ export default function RefreshPatcherPage() {
       setStageLabel("Selesai");
 
       appendLog("");
-      appendLog(`SELESAI — Mode baru: ${hz.join(" / ")} Hz`);
-      result.info.forEach((v, i) => {
+      appendLog(`SELESAI — Mode baru: ${result.orderedHz.join(" / ")} Hz`);
+      for (const v of result.info) {
         appendLog(
-          `  Slot ${i + 1}: ${v.hz} Hz | VFP ${v.vfp} | clock mode ${v.clock.toLocaleString()} kHz${
+          `  ${v.slotLabel}: ${v.hz} Hz | VFP ${v.vfp} | clock mode ${v.clock.toLocaleString()} kHz${
             v.vfp > 4095 ? " (peringatan: VFP > 4095)" : ""
           }`,
         );
-      });
+      }
       const dr = result.info[0].dr;
       appendLog(
         `  Data rate DSI: ${dr} Mbps (PLL ${Math.round(dr / 2)})${
@@ -174,13 +309,41 @@ export default function RefreshPatcherPage() {
     }
   };
 
+  const slotItems: Array<{ idx: 0 | 1 | 2 | 3 | 4; title: string; subtitle: string }> =
+    slotMode === "5" && ctx
+      ? [
+          { idx: 3, title: "Slot 0", subtitle: `Tambahan (awal ${ctx.curFourHz} Hz)` },
+          { idx: 0, title: "Slot 1", subtitle: `Asli ${ctx.cur[0]} Hz (boot)` },
+          { idx: 1, title: "Slot 2", subtitle: `Asli ${ctx.cur[1]} Hz` },
+          { idx: 2, title: "Slot 3", subtitle: `Asli ${ctx.cur[2]} Hz` },
+          { idx: 4, title: "Slot 4", subtitle: `Tambahan (awal ${ctx.curFiveHz} Hz)` },
+        ]
+      : slotMode === "4" && ctx
+        ? [
+            { idx: 3, title: "Slot 0", subtitle: `Tambahan (awal ${ctx.curFourHz} Hz)` },
+            { idx: 0, title: "Slot 1", subtitle: `Asli ${ctx.cur[0]} Hz (boot)` },
+            { idx: 1, title: "Slot 2", subtitle: `Asli ${ctx.cur[1]} Hz` },
+            { idx: 2, title: "Slot 3", subtitle: `Asli ${ctx.cur[2]} Hz` },
+          ]
+        : ctx
+          ? [
+              { idx: 0, title: "Slot 1", subtitle: `Asli ${ctx.cur[0]} Hz (boot)` },
+              { idx: 1, title: "Slot 2", subtitle: `Asli ${ctx.cur[1]} Hz` },
+              { idx: 2, title: "Slot 3", subtitle: `Asli ${ctx.cur[2]} Hz` },
+            ]
+          : [];
+
   return (
     <>
       <p className="text-sm text-muted leading-relaxed -mt-1.5">
-        Ubah 3 mode refresh rate panel <strong className="text-fg font-medium">ICNL9922 (BOE678)</strong>{" "}
+        Ubah mode refresh rate panel <strong className="text-fg font-medium">ICNL9922 (BOE678)</strong>{" "}
         pada <code className="text-fg/90 font-mono text-[13px]">vendor_boot.img</code> v4 Advan X1
-        (rentang <code className="text-fg/90 font-mono text-[12px]">1–240 Hz</code>). Semua proses
-        berjalan langsung di browser — file tidak diunggah ke server.
+        (mode <code className="text-fg/90 font-mono text-[12px]">3 slot</code>,{" "}
+        <code className="text-fg/90 font-mono text-[12px]">4 slot</code>, atau{" "}
+        <code className="text-fg/90 font-mono text-[12px]">5 mode</code>, rentang{" "}
+        <code className="text-fg/90 font-mono text-[12px]">
+          {MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz
+        </code>). Semua proses berjalan langsung di browser — file tidak diunggah ke server.
       </p>
 
       {/* File picker & slot controls */}
@@ -191,7 +354,7 @@ export default function RefreshPatcherPage() {
             {inputFile && (
               <span className="text-xs font-mono text-muted">
                 {formatBytes(inputFile.size)}
-                {ctx ? ` · ${ctx.cur.join("/")} Hz` : ""}
+                {ctx ? ` · ${getOrderedCurrentHz(ctx).join("/")} Hz` : ""}
               </span>
             )}
           </div>
@@ -224,41 +387,82 @@ export default function RefreshPatcherPage() {
 
         {ctx && (
           <>
-            <div className="flex flex-col gap-2 pt-2 border-t border-border">
+            <div className="flex flex-col gap-2.5 pt-2 border-t border-border">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-sm font-semibold">Target Refresh Rate (Hz)</span>
+                <span className="text-sm font-semibold">Jumlah Slot Mode</span>
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => applyPreset(ctx.cur)}
+                  onClick={resetToDetected}
                   className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg disabled:opacity-50 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Reset ({ctx.cur.join("/")})
+                  Reset asli ({ctx.slotMode} {ctx.slotMode === 5 ? "mode" : "slot"})
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                {([0, 1, 2] as const).map((idx) => (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleModeChange("3")}
+                  className={`px-3 py-2 rounded-md text-xs border transition-colors cursor-pointer disabled:opacity-50 ${
+                    slotMode === "3"
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  3 Slot (60/90/120)
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleModeChange("4")}
+                  className={`px-3 py-2 rounded-md text-xs border transition-colors cursor-pointer disabled:opacity-50 ${
+                    slotMode === "4"
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  4 Slot (30/60/90/120)
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => handleModeChange("5")}
+                  className={`px-3 py-2 rounded-md text-xs border transition-colors cursor-pointer disabled:opacity-50 ${
+                    slotMode === "5"
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  5 Mode (30/60/90/120/144)
+                </button>
+              </div>
+
+              <div
+                className={`grid grid-cols-1 gap-2.5 pt-0.5 ${
+                  slotMode === "4" ? "sm:grid-cols-2" : "sm:grid-cols-3"
+                }`}
+              >
+                {slotItems.map((item) => (
                   <label
-                    key={idx}
+                    key={item.idx}
                     className="bg-entry-bg border border-border rounded-md px-3 py-2.5 flex items-center justify-between gap-2"
                   >
                     <span className="flex flex-col">
-                      <span className="text-xs font-semibold text-fg">Slot {idx + 1}</span>
-                      <span className="text-[11px] font-mono text-muted">
-                        Asli {ctx.cur[idx]} Hz{idx === 0 ? " (boot)" : ""}
-                      </span>
+                      <span className="text-xs font-semibold text-fg">{item.title}</span>
+                      <span className="text-[11px] font-mono text-muted">{item.subtitle}</span>
                     </span>
                     <span className="flex items-center gap-1.5">
                       <input
                         type="number"
                         inputMode="numeric"
-                        min={1}
-                        max={240}
+                        min={MIN_REFRESH_HZ}
+                        max={MAX_REFRESH_HZ}
                         disabled={busy}
-                        value={slots[idx]}
-                        onChange={(e) => updateSlot(idx, e.target.value)}
+                        value={slots[item.idx]}
+                        onChange={(e) => updateSlot(item.idx, e.target.value)}
                         className="w-16 bg-panel text-fg border border-border rounded px-2 py-1 text-sm font-mono text-center focus:outline-none focus:border-accent disabled:opacity-50"
                       />
                       <span className="text-xs font-mono text-muted">Hz</span>
@@ -268,24 +472,47 @@ export default function RefreshPatcherPage() {
               </div>
 
               <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => applyPreset(preset.hz)}
-                    className="px-2.5 py-1 rounded-md text-xs font-mono border border-border bg-entry-bg text-fg hover:bg-border/40 disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
+                {slotMode === "3"
+                  ? PRESETS_3.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => applyPreset3(preset.hz)}
+                        className="px-2.5 py-1 rounded-md text-xs font-mono border border-border bg-entry-bg text-fg hover:bg-border/40 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        {preset.label}
+                      </button>
+                    ))
+                  : slotMode === "4"
+                    ? PRESETS_4.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => applyPreset4(preset.hz)}
+                          className="px-2.5 py-1 rounded-md text-xs font-mono border border-border bg-entry-bg text-fg hover:bg-border/40 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))
+                    : PRESETS_5.map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          disabled={busy}
+                          onClick={() => applyPreset5(preset.hz)}
+                          className="px-2.5 py-1 rounded-md text-xs font-mono border border-border bg-entry-bg text-fg hover:bg-border/40 disabled:opacity-50 transition-colors cursor-pointer"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
               </div>
 
               <p className="text-xs text-muted leading-relaxed">
-                Tiga angka harus berbeda (1–240 Hz). Slot 1 adalah mode awal saat boot. Di atas ±120
-                Hz, clock, PLL, dan data rate DSI dinaikkan di semua slot (field{" "}
-                <code className="font-mono text-fg/80">ext_params</code> masih eksperimental dan
-                belum terverifikasi di semua unit).
+                Semua angka harus berbeda ({MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz). Slot 1 adalah mode saat boot. Di atas ±120 Hz,
+                clock, PLL, dan data rate DSI dinaikkan di semua slot (overclock). Simpan{" "}
+                <code className="font-mono text-fg/80">vendor_boot.img</code> asli untuk cadangan.
               </p>
             </div>
 
@@ -299,7 +526,7 @@ export default function RefreshPatcherPage() {
                 disabled={busy}
                 value={outputName}
                 onChange={(e) => setOutputName(e.target.value)}
-                placeholder="vendor_boot_60-120-144hz.img"
+                placeholder="vendor_boot_advanx1_60-120-144hz.img"
                 className="w-full bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent disabled:opacity-50"
               />
             </div>
@@ -318,7 +545,7 @@ export default function RefreshPatcherPage() {
           ? stageLabel
             ? `Memproses — ${stageLabel}`
             : "Memproses…"
-          : "Patch vendor_boot.img (OC Layar)"}
+          : "Patch vendor_boot.img (OC Panel)"}
       </button>
 
       {/* Progress bar */}
@@ -342,11 +569,13 @@ export default function RefreshPatcherPage() {
         <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
-              <div className="font-semibold">Image vendor_boot OC layar siap diunduh</div>
+              <div className="font-semibold">Image vendor_boot OC panel siap diunduh</div>
               <div className="text-xs text-muted font-mono mt-0.5">
                 {doneState.fileName} · {formatBytes(doneState.result.out.length)} ·{" "}
-                {doneState.result.hz.join("/")} Hz · DSI {doneState.result.info[0].dr} Mbps · AVB{" "}
-                {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}
+                {doneState.result.slotMode}{" "}
+                {doneState.result.slotMode === 5 ? "mode" : "slot"} ·{" "}
+                {doneState.result.orderedHz.join("/")} Hz · DSI {doneState.result.info[0].dr} Mbps ·
+                AVB {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}
               </div>
             </div>
             <a
@@ -369,7 +598,7 @@ export default function RefreshPatcherPage() {
       {/* Log console */}
       <section className="flex-1 min-h-[220px] max-h-[380px] bg-log-bg border border-border rounded-md overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
         {logLines.length === 0 ? (
-          <span className="text-muted">Log proses OC layar (vendor_boot) akan muncul di sini.</span>
+          <span className="text-muted">Log proses OC panel (vendor_boot) akan muncul di sini.</span>
         ) : (
           <pre className="whitespace-pre-wrap break-all m-0">
             {logLines.join("\n")}

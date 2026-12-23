@@ -407,7 +407,7 @@ export default function App() {
                 : "text-muted hover:text-fg hover:bg-entry-bg"
             }`}
           >
-            OC Layar (Hz)
+            OC Panel (Hz)
           </button>
         </nav>
 
@@ -842,36 +842,45 @@ export default function App() {
         </div>
 
         {/* Footer credits row */}
-        <footer className="flex items-center justify-between text-xs text-muted pt-1">
-          {activePage === "mesa" ? (
+        <footer className="flex flex-col gap-1.5 text-xs text-muted pt-1">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            {activePage === "mesa" ? (
+              <a
+                href="https://github.com/ilfaraketik1/mesa-advan-x1"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-fg transition-colors"
+              >
+                Payload: ilfaraketik1/mesa-advan-x1
+              </a>
+            ) : activePage === "r54" ? (
+              <a
+                href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
+                target="_blank"
+                rel="noreferrer"
+                className="hover:text-fg transition-colors"
+              >
+                Payload: ilfaraketik1/advan-x1-payload-r54
+              </a>
+            ) : (
+              <span>Panel target: ICNL9922 (BOE678) · vendor_boot v4</span>
+            )}
             <a
-              href="https://github.com/ilfaraketik1/mesa-advan-x1"
+              href="https://github.com/ilfaraketik1/panfrost-advan-x1"
               target="_blank"
               rel="noreferrer"
               className="hover:text-fg transition-colors"
             >
-              Payload: ilfaraketik1/mesa-advan-x1
+              ilfaraketik1/panfrost-advan-x1
             </a>
-          ) : activePage === "r54" ? (
-            <a
-              href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-fg transition-colors"
-            >
-              Payload: ilfaraketik1/advan-x1-payload-r54
-            </a>
-          ) : (
-            <span>Panel target: ICNL9922 (BOE678) · vendor_boot v4</span>
+          </div>
+          {activePage === "refresh" && (
+            <div className="text-center border-t border-border/60 pt-1.5">
+              Special thanks to{" "}
+              <span className="text-fg/90 font-mono">@jesterface12</span> (jester) ·{" "}
+              <span className="text-fg/90 font-mono">@ImNotFatherDwag</span> (Langit)
+            </div>
           )}
-          <a
-            href="https://github.com/ilfaraketik1/panfrost-advan-x1"
-            target="_blank"
-            rel="noreferrer"
-            className="hover:text-fg transition-colors"
-          >
-            ilfaraketik1/panfrost-advan-x1
-          </a>
         </footer>
       </div>
 
