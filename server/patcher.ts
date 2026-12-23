@@ -59,6 +59,7 @@ export interface PackOptions {
   legacyCompress: boolean;
   timestamp: number | null;
   loaderMode: LoaderMode;
+  forceHwuiSkiagl: boolean;
 }
 
 export interface PatchResult {
@@ -78,21 +79,32 @@ export interface PatchResult {
   seLinuxEntriesAdded: number;
 }
 
-export function getLoaderModeProps(mode: LoaderMode): Array<[string, string]> {
+export const HWUI_SKIAGL_PROPS: Array<[string, string]> = [
+  ["ro.hwui.use_vulkan", "false"],
+  ["debug.hwui.renderer", "skiagl"],
+];
+
+export function getLoaderModeProps(
+  mode: LoaderMode,
+  forceHwuiSkiagl: boolean = true,
+): Array<[string, string]> {
+  const props: Array<[string, string]> = [];
   if (mode === "panvk") {
-    return [
-      ["ro.hardware.vulkan", "panvk"],
-      ["ro.hwui.use_vulkan", "true"],
-    ];
-  }
-  if (mode === "full_mesa") {
-    return [
+    props.push(["ro.hardware.vulkan", "panvk"]);
+    if (!forceHwuiSkiagl) {
+      props.push(["ro.hwui.use_vulkan", "true"]);
+    }
+  } else if (mode === "full_mesa") {
+    props.push(
       ["ro.hardware.egl", "mesa"],
       ["ro.hardware.vulkan", "panvk"],
       ["ro.opengles.version", "196610"],
-    ];
+    );
   }
-  return [];
+  if (forceHwuiSkiagl) {
+    props.push(...HWUI_SKIAGL_PROPS);
+  }
+  return props;
 }
 
 export const EROFS_COMPAT_FLAGS: Array<[number, string]> = [
@@ -1138,15 +1150,22 @@ export async function patchImage(params: {
     }
 
     onProgress?.(60, "Updating vendor/build.prop");
-    log(`[4/6] configuring vendor/build.prop (mode: ${pack.loaderMode})`);
+    log(
+      `[4/6] configuring vendor/build.prop (mode: ${pack.loaderMode}, forceHwuiSkiagl: ${pack.forceHwuiSkiagl})`,
+    );
     const buildPropPath = path.join(vendorRoot, manifest.build_prop_path);
     const baseProps = parseProp(await fsp.readFile(systemPropPath, "utf-8"));
-    const modeProps = getLoaderModeProps(pack.loaderMode);
+    const modeProps = getLoaderModeProps(pack.loaderMode, pack.forceHwuiSkiagl);
     const propMap = new Map<string, string>();
     for (const [k, v] of baseProps) propMap.set(k, v);
     for (const [k, v] of modeProps) propMap.set(k, v);
     const mergedProps = Array.from(propMap.entries());
     await mergeBuildProp(buildPropPath, mergedProps, log);
+    if (pack.forceHwuiSkiagl) {
+      log(
+        "  note: ro.hwui.use_vulkan=false & debug.hwui.renderer=skiagl written to vendor/build.prop (jika system/product build.prop sudah mengunci ro.hwui.use_vulkan=true, resetprop via Magisk/KernelSU tetap diperlukan karena aturan ro.* first-write-wins).",
+      );
+    }
 
     const outRaw = path.join(workdir, "vendor.patched.raw.img");
     onProgress?.(72, `Repacking ${info.fs.toUpperCase()} image`);

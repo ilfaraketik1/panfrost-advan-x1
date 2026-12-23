@@ -183,6 +183,7 @@ private fun PatcherScreen(
 
     // Mesa options
     var loaderMode by remember { mutableStateOf(Patcher.LoaderMode.SIDE_BY_SIDE) }
+    var forceHwuiSkiagl by remember { mutableStateOf(true) }
 
     // R54 options
     var applyEglYuvProps by remember { mutableStateOf(true) }
@@ -395,6 +396,12 @@ private fun PatcherScreen(
                             )
                         }
                     }
+                    OptionCheckbox(
+                        label = "Paksa HWUI SkiaGL (ro.hwui.use_vulkan=false, skiagl)",
+                        checked = forceHwuiSkiagl,
+                        enabled = !busy,
+                        onCheckedChange = { forceHwuiSkiagl = it },
+                    )
                 } else {
                     Text(
                         text = "Opsi patch r54p1",
@@ -587,6 +594,7 @@ private fun PatcherScreen(
                                     legacyCompress = legacyCompress,
                                     timestamp = ts,
                                     loaderMode = loaderMode,
+                                    forceHwuiSkiagl = forceHwuiSkiagl,
                                 )
                                 Patcher(context).run(inUri, targetOutput, pack) { line ->
                                     logLines.add(line)

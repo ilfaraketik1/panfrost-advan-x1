@@ -11,6 +11,7 @@ import {
   Minus,
 } from "lucide-react";
 import R54PatcherPage from "./R54PatcherPage.tsx";
+import RefreshPatcherPage from "./RefreshPatcherPage.tsx";
 import {
   EROFS_COMPRESSORS,
   type ErofsCompressor,
@@ -20,7 +21,7 @@ import {
   suggestOutputName as buildOutputName,
 } from "./shared.ts";
 
-type ActivePage = "mesa" | "r54";
+type ActivePage = "mesa" | "r54" | "refresh";
 
 type LoaderMode = "side_by_side" | "panvk" | "full_mesa";
 
@@ -37,7 +38,7 @@ const LOADER_MODE_OPTIONS: Array<{
   {
     id: "panvk",
     label: "Aktifkan PanVK (Vulkan)",
-    desc: "Set ro.hardware.vulkan=panvk dan ro.hwui.use_vulkan=true di vendor/build.prop. GLES stok tetap meow.",
+    desc: "Set ro.hardware.vulkan=panvk di vendor/build.prop. GLES stok tetap meow, dan HWUI bisa dipaksa SkiaGL agar tidak crash.",
   },
   {
     id: "full_mesa",
@@ -102,8 +103,9 @@ function suggestOutputName(inputName: string): string {
 }
 
 function getInitialPage(): ActivePage {
-  if (typeof window !== "undefined" && window.location.hash === "#r54") {
-    return "r54";
+  if (typeof window !== "undefined") {
+    if (window.location.hash === "#r54") return "r54";
+    if (window.location.hash === "#refresh") return "refresh";
   }
   return "mesa";
 }
@@ -115,6 +117,7 @@ export default function App() {
   const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
   const [outputName, setOutputName] = useState("");
   const [loaderMode, setLoaderMode] = useState<LoaderMode>("side_by_side");
+  const [forceHwuiSkiagl, setForceHwuiSkiagl] = useState(true);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -147,7 +150,9 @@ export default function App() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setActivePage(window.location.hash === "#r54" ? "r54" : "mesa");
+      if (window.location.hash === "#r54") setActivePage("r54");
+      else if (window.location.hash === "#refresh") setActivePage("refresh");
+      else setActivePage("mesa");
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
@@ -155,7 +160,8 @@ export default function App() {
 
   const switchPage = (page: ActivePage) => {
     setActivePage(page);
-    window.history.replaceState(null, "", page === "r54" ? "#r54" : "#mesa");
+    const hash = page === "r54" ? "#r54" : page === "refresh" ? "#refresh" : "#mesa";
+    window.history.replaceState(null, "", hash);
   };
 
   useEffect(() => {
@@ -240,6 +246,7 @@ export default function App() {
     form.append("image", inputFile);
     form.append("outputName", cleanOut);
     form.append("loaderMode", loaderMode);
+    form.append("forceHwuiSkiagl", String(forceHwuiSkiagl));
     form.append("compression", compression);
     form.append("level", String(compression === "none" || compression === "lz4" ? 0 : level));
     form.append("legacyCompress", String(legacyCompress));
@@ -367,29 +374,40 @@ export default function App() {
         {/* Page Navigation */}
         <nav
           aria-label="Pilih patcher"
-          className="grid grid-cols-2 gap-1 bg-panel border border-border rounded-lg p-1"
+          className="grid grid-cols-3 gap-1 bg-panel border border-border rounded-lg p-1"
         >
           <button
             type="button"
             onClick={() => switchPage("mesa")}
-            className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               activePage === "mesa"
                 ? "bg-accent text-accent-fg font-semibold"
                 : "text-muted hover:text-fg hover:bg-entry-bg"
             }`}
           >
-            Mesa Panfrost &amp; PanVK
+            Mesa Panfrost
           </button>
           <button
             type="button"
             onClick={() => switchPage("r54")}
-            className={`px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
               activePage === "r54"
                 ? "bg-accent text-accent-fg font-semibold"
                 : "text-muted hover:text-fg hover:bg-entry-bg"
             }`}
           >
-            Mali r54p1 Patcher
+            Mali r54p1
+          </button>
+          <button
+            type="button"
+            onClick={() => switchPage("refresh")}
+            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              activePage === "refresh"
+                ? "bg-accent text-accent-fg font-semibold"
+                : "text-muted hover:text-fg hover:bg-entry-bg"
+            }`}
+          >
+            OC Layar (Hz)
           </button>
         </nav>
 
@@ -492,6 +510,31 @@ export default function App() {
               ))}
             </div>
             <p className="text-xs text-muted">{activeMode.desc}</p>
+
+            <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none pt-2 border-t border-border/70">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={forceHwuiSkiagl}
+                onChange={(e) => setForceHwuiSkiagl(e.target.checked)}
+                className="mt-0.5 accent-fg cursor-pointer disabled:opacity-50"
+              />
+              <span>
+                <span className="text-fg font-medium">
+                  Paksa HWUI pakai SkiaGL (cegah crash Vulkan di Mesa)
+                </span>
+                <span className="block text-muted">
+                  Tulis <code className="font-mono text-fg/80">ro.hwui.use_vulkan=false</code> dan{" "}
+                  <code className="font-mono text-fg/80">debug.hwui.renderer=skiagl</code> ke{" "}
+                  <code className="font-mono text-fg/80">vendor/build.prop</code>. Catatan: jika{" "}
+                  <code className="font-mono text-fg/80">system/product build.prop</code> sudah
+                  mengunci <code className="font-mono text-fg/80">ro.hwui.use_vulkan=true</code>,
+                  nilai <code className="font-mono text-fg/80">ro.*</code> bersifat{" "}
+                  <em>first-write-wins</em> (butuh <code className="font-mono text-fg/80">resetprop</code>{" "}
+                  lewat Magisk/KernelSU untuk menimpa <code className="font-mono text-fg/80">ro.hwui.use_vulkan</code>).
+                </span>
+              </span>
+            </label>
           </div>
         </section>
 
@@ -794,6 +837,10 @@ export default function App() {
           <R54PatcherPage />
         </div>
 
+        <div className={activePage === "refresh" ? "contents" : "hidden"}>
+          <RefreshPatcherPage />
+        </div>
+
         {/* Footer credits row */}
         <footer className="flex items-center justify-between text-xs text-muted pt-1">
           {activePage === "mesa" ? (
@@ -805,7 +852,7 @@ export default function App() {
             >
               Payload: ilfaraketik1/mesa-advan-x1
             </a>
-          ) : (
+          ) : activePage === "r54" ? (
             <a
               href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
               target="_blank"
@@ -814,6 +861,8 @@ export default function App() {
             >
               Payload: ilfaraketik1/advan-x1-payload-r54
             </a>
+          ) : (
+            <span>Panel target: ICNL9922 (BOE678) · vendor_boot v4</span>
           )}
           <a
             href="https://github.com/ilfaraketik1/panfrost-advan-x1"

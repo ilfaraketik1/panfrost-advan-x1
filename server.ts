@@ -153,6 +153,12 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
       ? true
       : ["true", "1", "on"].includes(String(legacyRaw).toLowerCase());
 
+  const hwuiRaw = req.body?.forceHwuiSkiagl;
+  const forceHwuiSkiagl =
+    hwuiRaw === undefined || hwuiRaw === null || hwuiRaw === ""
+      ? true
+      : ["true", "1", "on"].includes(String(hwuiRaw).toLowerCase());
+
   const utcRaw = String(req.body?.timestamp ?? "").trim();
   let timestamp: number | null = null;
   if (utcRaw.length > 0) {
@@ -184,6 +190,7 @@ app.post("/api/patch", upload.single("image"), async (req, res) => {
     legacyCompress,
     timestamp,
     loaderMode: loaderModeRaw as LoaderMode,
+    forceHwuiSkiagl,
   };
 
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");

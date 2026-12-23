@@ -1,0 +1,2 @@
+ro.hwui.use_vulkan=false
+debug.hwui.renderer=skiagl

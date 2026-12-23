@@ -34,6 +34,7 @@ class Patcher(private val context: Context) {
         val legacyCompress: Boolean = true,
         val timestamp: Long? = null,
         val loaderMode: LoaderMode = LoaderMode.SIDE_BY_SIDE,
+        val forceHwuiSkiagl: Boolean = true,
     ) {
         fun erofsCompressArg(): String? {
             if (erofsCompression == "none") return null
@@ -143,7 +144,7 @@ class Patcher(private val context: Context) {
                 seLinuxAdded = ensureFileContextsEntries(layout.fileContexts, copied, selinuxContext, log)
             }
 
-            log("[3/5] Mengatur vendor/build.prop (mode: ${pack.loaderMode.id})")
+            log("[3/5] Mengatur vendor/build.prop (mode: ${pack.loaderMode.id}, forceHwuiSkiagl: ${pack.forceHwuiSkiagl})")
             val buildProp = File(layout.vendorRoot, manifest.build_prop_path)
             val systemPropFile = File(payloadCacheDir, "system.prop")
             val propMap = linkedMapOf<String, String>()
@@ -152,10 +153,13 @@ class Patcher(private val context: Context) {
                     propMap[k] = v
                 }
             }
-            for ((k, v) in loaderModeProps(pack.loaderMode)) {
+            for ((k, v) in loaderModeProps(pack.loaderMode, pack.forceHwuiSkiagl)) {
                 propMap[k] = v
             }
             mergeBuildProp(buildProp, propMap.entries.map { it.key to it.value }, log)
+            if (pack.forceHwuiSkiagl) {
+                log("  note: ro.hwui.use_vulkan=false & debug.hwui.renderer=skiagl ditulis ke vendor/build.prop (jika system/product mengunci ro.hwui.use_vulkan=true, gunakan resetprop di Magisk/KernelSU).")
+            }
 
             val outRaw = File(workdir, "vendor.patched.img")
             val zArg = pack.erofsCompressArg()
@@ -477,17 +481,27 @@ class Patcher(private val context: Context) {
         return additions.size
     }
 
-    private fun loaderModeProps(mode: LoaderMode): List<Pair<String, String>> = when (mode) {
-        LoaderMode.SIDE_BY_SIDE -> emptyList()
-        LoaderMode.PANVK -> listOf(
-            "ro.hardware.vulkan" to "panvk",
-            "ro.hwui.use_vulkan" to "true",
-        )
-        LoaderMode.FULL_MESA -> listOf(
-            "ro.hardware.egl" to "mesa",
-            "ro.hardware.vulkan" to "panvk",
-            "ro.opengles.version" to "196610",
-        )
+    private fun loaderModeProps(mode: LoaderMode, forceHwuiSkiagl: Boolean): List<Pair<String, String>> {
+        val props = mutableListOf<Pair<String, String>>()
+        when (mode) {
+            LoaderMode.SIDE_BY_SIDE -> Unit
+            LoaderMode.PANVK -> {
+                props.add("ro.hardware.vulkan" to "panvk")
+                if (!forceHwuiSkiagl) {
+                    props.add("ro.hwui.use_vulkan" to "true")
+                }
+            }
+            LoaderMode.FULL_MESA -> {
+                props.add("ro.hardware.egl" to "mesa")
+                props.add("ro.hardware.vulkan" to "panvk")
+                props.add("ro.opengles.version" to "196610")
+            }
+        }
+        if (forceHwuiSkiagl) {
+            props.add("ro.hwui.use_vulkan" to "false")
+            props.add("debug.hwui.renderer" to "skiagl")
+        }
+        return props
     }
 
     private fun parseProps(text: String): List<Pair<String, String>> {
