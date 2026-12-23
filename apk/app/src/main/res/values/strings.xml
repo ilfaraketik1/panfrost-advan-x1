@@ -6,7 +6,7 @@
     <string name="subtitle_r54">Upgrade stack Mali-G57 r38p1 → r54p1 pada vendor.img Advan X1 (6 library delta: 4 baru + 2 diubah, 12 YUV bucket EGL dari ilfaraketik1/advan-x1-payload-r54) beserta aturan SELinux file_contexts.add.</string>
     <string name="patch">Patch vendor.img</string>
     <string name="patch_r54">Patch vendor.img (r54p1)</string>
-    <string name="subtitle_oc">Ubah mode refresh rate panel ICNL9922 (BOE678) pada vendor_boot.img v4 Advan X1 (3 slot, 4 slot, atau 5 mode, rentang 5–165 Hz). Semua proses berjalan lokal di HP.</string>
+    <string name="subtitle_oc">Ubah mode refresh rate panel ICNL9922 (BOE678) pada vendor_boot.img v4 Advan X1 (3 slot, 4 slot, atau 5 slot, rentang 5–165 Hz). Semua proses berjalan lokal di HP.</string>
     <string name="patch_oc">Patch vendor_boot.img (OC Panel)</string>
     <string name="patching">Memproses…</string>
 </resources>

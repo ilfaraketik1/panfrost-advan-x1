@@ -840,48 +840,6 @@ export default function App() {
         <div className={activePage === "refresh" ? "contents" : "hidden"}>
           <RefreshPatcherPage />
         </div>
-
-        {/* Footer credits row */}
-        <footer className="flex flex-col gap-1.5 text-xs text-muted pt-1">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            {activePage === "mesa" ? (
-              <a
-                href="https://github.com/ilfaraketik1/mesa-advan-x1"
-                target="_blank"
-                rel="noreferrer"
-                className="hover:text-fg transition-colors"
-              >
-                Payload: ilfaraketik1/mesa-advan-x1
-              </a>
-            ) : activePage === "r54" ? (
-              <a
-                href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
-                target="_blank"
-                rel="noreferrer"
-                className="hover:text-fg transition-colors"
-              >
-                Payload: ilfaraketik1/advan-x1-payload-r54
-              </a>
-            ) : (
-              <span>Panel target: ICNL9922 (BOE678) · vendor_boot v4</span>
-            )}
-            <a
-              href="https://github.com/ilfaraketik1/panfrost-advan-x1"
-              target="_blank"
-              rel="noreferrer"
-              className="hover:text-fg transition-colors"
-            >
-              ilfaraketik1/panfrost-advan-x1
-            </a>
-          </div>
-          {activePage === "refresh" && (
-            <div className="text-center border-t border-border/60 pt-1.5">
-              Special thanks to{" "}
-              <span className="text-fg/90 font-mono">@jesterface12</span> (jester) ·{" "}
-              <span className="text-fg/90 font-mono">@ImNotFatherDwag</span> (Langit)
-            </div>
-          )}
-        </footer>
       </div>
 
       {/* Settings Dialog */}
@@ -948,6 +906,50 @@ export default function App() {
                 <code className="font-mono text-fg/80">vendor.img</code> dan{" "}
                 <code className="font-mono text-fg/80">vbmeta.img</code> stok sebelum flashing.
               </p>
+            </div>
+
+            <div className="bg-entry-bg border border-border rounded-lg p-3 flex flex-col gap-2">
+              <div className="text-xs font-bold">Tautan &amp; Kredit</div>
+              <div className="flex flex-col gap-1.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">Pembuat</span>
+                  <a
+                    href="https://github.com/ilfaraketik1/panfrost-advan-x1"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-fg hover:underline"
+                  >
+                    ilfaraketik1
+                  </a>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">Payload Mesa</span>
+                  <a
+                    href="https://github.com/ilfaraketik1/mesa-advan-x1"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-fg hover:underline"
+                  >
+                    mesa-advan-x1
+                  </a>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">Payload r54p1</span>
+                  <a
+                    href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-fg hover:underline"
+                  >
+                    advan-x1-payload-r54
+                  </a>
+                </div>
+              </div>
+              <div className="border-t border-border/70 pt-2 text-xs text-muted leading-relaxed">
+                <span className="text-fg/90 font-semibold">Special thanks:</span>{" "}
+                <span className="font-mono text-fg/90">@jesterface12</span> (jester) ·{" "}
+                <span className="font-mono text-fg/90">@ImNotFatherDwag</span> (Langit)
+              </div>
             </div>
 
             <div className="flex justify-end">

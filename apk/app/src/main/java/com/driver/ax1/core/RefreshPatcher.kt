@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin port of the Advan X1 ICNL9922 (BOE678) vendor_boot v4 refresh-rate patcher.
- * Supports 3-slot, 4-slot (extra low-Hz Slot 0), and 5-mode (Slot 0 + Slot 4) switching,
+ * Supports 3-slot, 4-slot (extra low-Hz Slot 0), and 5-slot (Slot 0 + Slot 4) switching,
  * LZ4 legacy block recompression with round-trip verification, bootconfig preservation,
  * and AVB footer + vbmeta offset relocation.
  */
@@ -109,7 +109,7 @@ object RefreshPatcher {
         DiffChunk(223348, "f3", "00"),
     )
 
-    // Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 5-mode.
+    // Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 5-slot.
     private val ADV_SLOT5_DIFF: List<DiffChunk> = listOf(
         DiffChunk(6500, "c0", "ca"),
         DiffChunk(6504, "20", "0f"),
@@ -471,7 +471,7 @@ object RefreshPatcher {
         }
         if (matchesFour) return true
         if (matchesThree) return false
-        throw IllegalStateException("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-mode).")
+        throw IllegalStateException("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).")
     }
 
     private fun toFourSlot(ko: ByteArray) {
@@ -687,7 +687,7 @@ object RefreshPatcher {
      * Patch Advan X1 ICNL9922 vendor_boot.
      * - 3-slot: hz = [slot1, slot2, slot3]
      * - 4-slot: hz = [slot1, slot2, slot3, slot0]
-     * - 5-mode: hz = [slot1, slot2, slot3, slot0, slot4]
+     * - 5-slot: hz = [slot1, slot2, slot3, slot0, slot4]
      */
     fun patch(ctx: VendorBootContext, hz: IntArray, log: (String) -> Unit): Result {
         if (hz.size !in listOf(3, 4, 5)) {

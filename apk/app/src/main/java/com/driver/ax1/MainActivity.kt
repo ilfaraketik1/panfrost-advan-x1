@@ -88,7 +88,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -299,9 +298,8 @@ private fun PatcherScreen(
                 ocSlots[3] = parsed.curFourHz.toString()
                 ocSlots[4] = parsed.curFiveHz.toString()
                 ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
-                val unit = if (parsed.slotMode == 5) "mode" else "slot"
                 ocLogLines.add("OK: header vendor_boot v4 Advan X1 terdeteksi (${parsed.img.size} byte)")
-                ocLogLines.add("Modul panel: ${RefreshPatcher.KO_NAME} (${parsed.slotMode} $unit)")
+                ocLogLines.add("Modul panel: ${RefreshPatcher.KO_NAME} (${parsed.slotMode} slot)")
                 ocLogLines.add(
                     "Mode saat ini: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz · " +
                         "Footer AVB: ${if (parsed.hasAvbFooter) "ada" else "tidak ada"}",
@@ -549,9 +547,8 @@ private fun PatcherScreen(
                                 enabled = !busy,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                             ) {
-                                val u = if (parsed.slotMode == 5) "mode" else "slot"
                                 Text(
-                                    text = "Reset asli (${parsed.slotMode} $u)",
+                                    text = "Reset asli (${parsed.slotMode} slot)",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -565,7 +562,7 @@ private fun PatcherScreen(
                             listOf(
                                 3 to "3 Slot",
                                 4 to "4 Slot",
-                                5 to "5 Mode",
+                                5 to "5 Slot",
                             ).forEach { (modeVal, label) ->
                                 TabButton(
                                     label = label,
@@ -737,20 +734,17 @@ private fun PatcherScreen(
                     val targetName = ocOutputName.trim()
                         .ifBlank { buildOcOutputFilename(ocSlotMode, ocSlots) }
                         .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                    val unit = if (ocSlotMode == 5) "mode" else "slot"
-                    val prevUnit = if (parsed.slotMode == 5) "mode" else "slot"
                     val orderedDisplay = when (ocSlotMode) {
                         5 -> listOf(hz[3], hz[0], hz[1], hz[2], hz[4])
                         4 -> listOf(hz[3], hz[0], hz[1], hz[2])
                         else -> listOf(hz[0], hz[1], hz[2])
                     }
-
                     busy = true
                     ocLogLines.clear()
-                    ocLogLines.add("target: Advan X1 panel ICNL9922 (BOE678) · $ocSlotMode $unit")
+                    ocLogLines.add("target: Advan X1 panel ICNL9922 (BOE678) · $ocSlotMode slot")
                     ocLogLines.add(
-                        "mode asli: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz (${parsed.slotMode} $prevUnit) " +
-                            "-> target: ${orderedDisplay.joinToString(" / ")} Hz ($ocSlotMode $unit)",
+                        "mode asli: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz (${parsed.slotMode} slot) " +
+                            "-> target: ${orderedDisplay.joinToString(" / ")} Hz ($ocSlotMode slot)",
                     )
 
                     activity.lifecycleScope.launch {
@@ -1174,8 +1168,6 @@ private fun PatcherScreen(
                     .height(260.dp),
             )
         }
-
-        CreditsRow(activePage)
     }
 
     if (settingsOpen) {
@@ -1309,92 +1301,20 @@ private fun FileRow(
 }
 
 @Composable
-private fun CreditsRow(activePage: DriverPage) {
-    val uriHandler = LocalUriHandler.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            if (activePage == DriverPage.OC_PANEL) {
-                Text(
-                    text = "Panel target: ICNL9922 (BOE678) · vendor_boot v4",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            } else {
-                TextButton(
-                    onClick = {
-                        uriHandler.openUri(
-                            if (activePage == DriverPage.MESA) MESA_PAYLOAD_REPO_URL else R54_PAYLOAD_REPO_URL,
-                        )
-                    },
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = if (activePage == DriverPage.MESA) {
-                            "Payload: mesa-advan-x1"
-                        } else {
-                            "Payload: advan-x1-payload-r54"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            TextButton(
-                onClick = { uriHandler.openUri(PATCHER_REPO_URL) },
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_github),
-                    contentDescription = "GitHub",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.height(14.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "ilfaraketik1",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-        if (activePage == DriverPage.OC_PANEL) {
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Text(
-                text = "Special thanks to @jesterface12 (jester) · @ImNotFatherDwag (Langit)",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-            )
-        }
-    }
-}
-
-@Composable
 private fun SettingsDialog(
     isDark: Boolean,
     onSelectTheme: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val uriHandler = LocalUriHandler.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Pengaturan") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 Text(
                     text = "Tema",
                     style = MaterialTheme.typography.labelLarge,
@@ -1448,12 +1368,81 @@ private fun SettingsDialog(
                         )
                     }
                 }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "Tautan & Kredit",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        SettingsLinkRow(
+                            label = "Pembuat",
+                            linkText = "ilfaraketik1",
+                            onClick = { uriHandler.openUri(PATCHER_REPO_URL) },
+                        )
+                        SettingsLinkRow(
+                            label = "Payload Mesa",
+                            linkText = "mesa-advan-x1",
+                            onClick = { uriHandler.openUri(MESA_PAYLOAD_REPO_URL) },
+                        )
+                        SettingsLinkRow(
+                            label = "Payload r54p1",
+                            linkText = "advan-x1-payload-r54",
+                            onClick = { uriHandler.openUri(R54_PAYLOAD_REPO_URL) },
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Text(
+                            text = "Special thanks: @jesterface12 (jester) · @ImNotFatherDwag (Langit)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Tutup") }
         },
     )
+}
+
+@Composable
+private fun SettingsLinkRow(
+    label: String,
+    linkText: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = linkText,
+            fontFamily = FontFamily.Monospace,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
 }
 
 @Composable

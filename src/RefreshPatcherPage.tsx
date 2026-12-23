@@ -122,9 +122,7 @@ export default function RefreshPatcherPage() {
 
       const currentOrder = getOrderedCurrentHz(parsed);
       appendLog(`OK: header vendor_boot v4 Advan X1 terdeteksi (${formatBytes(parsed.img.length)})`);
-      appendLog(
-        `Modul panel: ${KO_NAME} (${detectedMode} ${detectedMode === "5" ? "mode" : "slot"})`,
-      );
+      appendLog(`Modul panel: ${KO_NAME} (${detectedMode} slot)`);
       appendLog(
         `Mode saat ini: ${currentOrder.join(" / ")} Hz · Footer AVB: ${parsed.hasAvbFooter ? "ada" : "tidak ada"}`,
       );
@@ -263,11 +261,9 @@ export default function RefreshPatcherPage() {
     setStageLabel("Memodifikasi timing & mengemas ulang LZ4...");
 
     const prevOrder = getOrderedCurrentHz(ctx);
-    const prevUnit = ctx.slotMode === 5 ? "mode" : "slot";
-    const nextUnit = slotMode === "5" ? "mode" : "slot";
     setLogLines([
-      `target: Advan X1 panel ICNL9922 (BOE678) · ${slotMode} ${nextUnit}`,
-      `mode asli: ${prevOrder.join(" / ")} Hz (${ctx.slotMode} ${prevUnit}) -> target: ${orderedDisplay.join(" / ")} Hz (${slotMode} ${nextUnit})`,
+      `target: Advan X1 panel ICNL9922 (BOE678) · ${slotMode} slot`,
+      `mode asli: ${prevOrder.join(" / ")} Hz (${ctx.slotMode} slot) -> target: ${orderedDisplay.join(" / ")} Hz (${slotMode} slot)`,
     ]);
 
     await new Promise((r) => setTimeout(r, 20));
@@ -340,7 +336,7 @@ export default function RefreshPatcherPage() {
         pada <code className="text-fg/90 font-mono text-[13px]">vendor_boot.img</code> v4 Advan X1
         (mode <code className="text-fg/90 font-mono text-[12px]">3 slot</code>,{" "}
         <code className="text-fg/90 font-mono text-[12px]">4 slot</code>, atau{" "}
-        <code className="text-fg/90 font-mono text-[12px]">5 mode</code>, rentang{" "}
+        <code className="text-fg/90 font-mono text-[12px]">5 slot</code>, rentang{" "}
         <code className="text-fg/90 font-mono text-[12px]">
           {MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz
         </code>). Semua proses berjalan langsung di browser — file tidak diunggah ke server.
@@ -397,7 +393,7 @@ export default function RefreshPatcherPage() {
                   className="inline-flex items-center gap-1 text-xs text-muted hover:text-fg disabled:opacity-50 cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Reset asli ({ctx.slotMode} {ctx.slotMode === 5 ? "mode" : "slot"})
+                  Reset asli ({ctx.slotMode} slot)
                 </button>
               </div>
 
@@ -436,7 +432,7 @@ export default function RefreshPatcherPage() {
                       : "bg-entry-bg text-fg border-border hover:bg-border/40"
                   }`}
                 >
-                  5 Mode (30/60/90/120/144)
+                  5 Slot (30/60/90/120/144)
                 </button>
               </div>
 
@@ -572,8 +568,7 @@ export default function RefreshPatcherPage() {
               <div className="font-semibold">Image vendor_boot OC panel siap diunduh</div>
               <div className="text-xs text-muted font-mono mt-0.5">
                 {doneState.fileName} · {formatBytes(doneState.result.out.length)} ·{" "}
-                {doneState.result.slotMode}{" "}
-                {doneState.result.slotMode === 5 ? "mode" : "slot"} ·{" "}
+                {doneState.result.slotMode} slot ·{" "}
                 {doneState.result.orderedHz.join("/")} Hz · DSI {doneState.result.info[0].dr} Mbps ·
                 AVB {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}
               </div>

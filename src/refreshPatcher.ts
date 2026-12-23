@@ -84,7 +84,7 @@ const ADV_SLOT4_DIFF: ReadonlyArray<readonly [number, string, string]> = [
 
 const VT4_OFFSETS = [12864, 12872, 12880] as const;
 
-// Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 5-mode.
+// Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 5-slot.
 const ADV_SLOT5_DIFF: ReadonlyArray<readonly [number, string, string]> = [
   [6500, "c0", "ca"],
   [6504, "20", "0f"],
@@ -433,7 +433,7 @@ export function isFourSlotModule(ko: Uint8Array): boolean {
   }
   if (matchesFour) return true;
   if (matchesThree) return false;
-  throw new Error("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-mode).");
+  throw new Error("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).");
 }
 
 function toFourSlot(ko: Uint8Array): Uint8Array {
@@ -658,7 +658,7 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
  * Patch Advan X1 ICNL9922 vendor_boot.
  * - 3-slot mode: hz = [slot1, slot2, slot3]
  * - 4-slot mode: hz = [slot1, slot2, slot3, slot0] (slot0 is extra low-Hz slot)
- * - 5-mode: hz = [slot1, slot2, slot3, slot0, slot4] (slot0 ~30 Hz, slot4 ~144 Hz)
+ * - 5-slot: hz = [slot1, slot2, slot3, slot0, slot4] (slot0 ~30 Hz, slot4 ~144 Hz)
  */
 export function patchVendorBoot(
   ctx: VendorBootContext,
