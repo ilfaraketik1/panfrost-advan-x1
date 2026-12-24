@@ -1001,7 +1001,7 @@ private fun PatcherScreen(
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = (if (advancedOpen) "▾ " else "▸ ") + "Opsi repack EROFS lanjutan",
+                    text = (if (advancedOpen) "▾ " else "▸ ") + "Opsi repack image lanjutan (EROFS / ext4)",
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -1108,6 +1108,11 @@ private fun PatcherScreen(
                                 },
                             ) { Text("Now") }
                         }
+                        Text(
+                            text = "Catatan: opsi kompresi & legacy hanya berlaku untuk image EROFS. Untuk ext4 raw, APK mempertahankan block size/inode/UUID/SELinux stok dan melakukan repack via mke2fs + e2fsdroid (timestamp UTC ikut dipakai bila diisi).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -1179,7 +1184,7 @@ private fun PatcherScreen(
                             val actualFileName = outputName.ifBlank { targetName }
                             logLines.add("")
                             logLines.add(
-                                "SELESAI — ${meta.outputSize} byte disimpan ke $savedLabel " +
+                                "SELESAI [${meta.inputFs.uppercase()}] — ${meta.outputSize} byte disimpan ke $savedLabel " +
                                     "(${meta.overlaidCount} lib64, ${meta.seLinuxEntriesAdded} SELinux, " +
                                     "mode ${meta.loaderMode}).",
                             )
@@ -1428,8 +1433,8 @@ private fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Partisi /vendor Advan X1 bertipe EROFS read-only (0 KB kosong). " +
-                                "APK AX1 DRIVER (com.driver.ax1) hanya mem-patch file vendor.img yang Anda pilih — " +
+                            text = "Partisi /vendor Advan X1 stok bertipe EROFS read-only (0 KB kosong). " +
+                                "APK AX1 DRIVER (com.driver.ax1) mendukung patch file vendor.img berformat EROFS raw maupun ext4 raw — " +
                                 "tidak melakukan flashing otomatis. Selalu simpan backup vendor.img dan " +
                                 "vbmeta.img stok sebelum flashing dengan fastboot.",
                             style = MaterialTheme.typography.bodySmall,

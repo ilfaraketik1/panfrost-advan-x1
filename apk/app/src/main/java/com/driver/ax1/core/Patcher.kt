@@ -16,9 +16,12 @@ import java.util.UUID
 
 /**
  * Pipeline patch vendor.img khusus Advan X1 (MT6789H / Mali-G57 MC2 r0p1, arm64-v8a):
- *   salin input SAF -> deteksi magic header (raw EROFS) -> extract via libextract_erofs.so
+ *   salin input SAF -> deteksi magic header (raw EROFS / ext4)
+ *   -> extract via libextract_erofs.so (EROFS) atau Ext4Support (ext4)
  *   -> overlay 5 library Mesa Panfrost & PanVK (lib64/) -> tambah fs_config & SELinux file_contexts
- *   -> terapkan mode loader ke vendor/build.prop -> repack via libmkfs_erofs.so -> tulis ke output SAF.
+ *   -> terapkan mode loader ke vendor/build.prop
+ *   -> repack via libmkfs_erofs.so (EROFS) atau libmke2fs.so + libe2fsdroid.so (ext4)
+ *   -> tulis ke output SAF.
  */
 class Patcher(private val context: Context) {
 
@@ -101,31 +104,42 @@ class Patcher(private val context: Context) {
             if (info.isSparse) {
                 throw PatchException(
                     "Format sparse vendor.img belum didukung di APK ini (tidak ada biner arm64 simg2img). " +
-                        "Konversi ke raw EROFS dengan simg2img di PC terlebih dahulu."
+                        "Konversi ke raw EROFS/ext4 dengan simg2img di PC terlebih dahulu."
                 )
             }
-            if (info.fs != "erofs") {
+            if (info.fs != "erofs" && info.fs != "ext4") {
                 throw PatchException(
-                    "Filesystem tidak didukung: ${info.fs}. Di Android APK hanya EROFS raw yang didukung " +
-                        "(sesuai partisi /vendor bawaan Advan X1)."
+                    "Filesystem tidak didukung: ${info.fs}. Di Android APK hanya EROFS raw dan ext4 raw yang didukung."
                 )
-            }
-
-            val stockErofs = ErofsInspector.read(inputFile)
-            if (stockErofs != null) {
-                for (line in ErofsInspector.format("stock", stockErofs)) log(line)
             }
 
             val unpackDir = File(workdir, "vendor_unpacked").apply { mkdirs() }
-            log("[1/5] Membongkar EROFS image")
-            runTool(
-                "libextract_erofs.so",
-                listOf("-i", inputFile.absolutePath, "-x", "-f", "-s", "-o", unpackDir.absolutePath),
-                log,
-            )
-            ErofsInspector.logExtractFsOptions(unpackDir, log)
+            var stockErofs: ErofsSuperblockInfo? = null
+            var stockExt4: Ext4SuperblockInfo? = null
+            val layout: VendorLayout
 
-            val layout = locateAndNormalizeVendorLayout(unpackDir, "vendor", log)
+            if (info.fs == "erofs") {
+                stockErofs = ErofsInspector.read(inputFile)
+                if (stockErofs != null) {
+                    for (line in ErofsInspector.format("stock", stockErofs)) log(line)
+                }
+                log("[1/5] Membongkar EROFS image")
+                runTool(
+                    "libextract_erofs.so",
+                    listOf("-i", inputFile.absolutePath, "-x", "-f", "-s", "-o", unpackDir.absolutePath),
+                    log,
+                )
+                ErofsInspector.logExtractFsOptions(unpackDir, log)
+                layout = locateAndNormalizeVendorLayout(unpackDir, "vendor", log)
+            } else {
+                stockExt4 = Ext4Support.readSuperblock(inputFile)
+                if (stockExt4 != null) {
+                    for (line in Ext4Support.formatSuperblock("stock", stockExt4)) log(line)
+                }
+                log("[1/5] Membongkar ext4 image (ekstraktor lokal APK)")
+                val extracted = Ext4Support.extract(inputFile, unpackDir, stockExt4, log)
+                layout = VendorLayout(extracted.vendorRoot, extracted.fsConfig, extracted.fileContexts)
+            }
             log("  vendor_root: ${layout.vendorRoot.name}")
             layout.fsConfig?.let { log("  fs_config: ${it.name}") }
             layout.fileContexts?.let { log("  file_contexts: ${it.name}") }
@@ -142,8 +156,7 @@ class Patcher(private val context: Context) {
                     missingCount++
                     continue
                 }
-                dst.parentFile?.mkdirs()
-                src.copyTo(dst, overwrite = true)
+                Ext4Support.safeCopyOverlay(src, dst)
                 log("  overlay: $rel (${src.length()} byte)")
                 copied.add(rel)
             }
@@ -153,7 +166,7 @@ class Patcher(private val context: Context) {
             }
             var seLinuxAdded = 0
             if (layout.fileContexts != null && copied.isNotEmpty()) {
-                seLinuxAdded = ensureFileContextsEntries(layout.fileContexts, copied, selinuxContext, log)
+                seLinuxAdded = Ext4Support.ensureExactFileContexts(layout.fileContexts, copied, selinuxContext, log)
             }
 
             log("[3/5] Mengatur vendor/build.prop (mode: ${pack.loaderMode.id}, forceHwuiSkiagl: ${pack.forceHwuiSkiagl})")
@@ -174,32 +187,54 @@ class Patcher(private val context: Context) {
             }
 
             val outRaw = File(workdir, "vendor.patched.img")
-            val zArg = pack.erofsCompressArg()
-            val modeDesc = when {
-                zArg == null -> "none (uncompressed)"
-                pack.legacyCompress -> "$zArg, -Elegacy-compress"
-                else -> zArg
-            }
-            log("[4/5] Melakukan repack EROFS ($modeDesc)")
-            val mkfsArgs = ErofsInspector.buildStockSafeArgs(
-                stock = stockErofs,
-                compression = pack.erofsCompression,
-                zArg = zArg,
-                legacyCompress = pack.legacyCompress,
-                timestamp = pack.timestamp,
-                fallbackUuid = UUID.randomUUID().toString(),
-                fsConfig = layout.fsConfig,
-                fileContexts = layout.fileContexts,
-                outRaw = outRaw,
-                vendorRoot = layout.vendorRoot,
-                log = log,
-            )
-            runTool("libmkfs_erofs.so", mkfsArgs, log)
-            val repackedErofs = ErofsInspector.read(outRaw)
-            if (stockErofs != null && repackedErofs != null) {
-                ErofsInspector.compare(stockErofs, repackedErofs, log)
-            } else if (repackedErofs != null) {
-                for (line in ErofsInspector.format("repacked", repackedErofs)) log(line)
+            if (info.fs == "erofs") {
+                val zArg = pack.erofsCompressArg()
+                val modeDesc = when {
+                    zArg == null -> "none (uncompressed)"
+                    pack.legacyCompress -> "$zArg, -Elegacy-compress"
+                    else -> zArg
+                }
+                log("[4/5] Melakukan repack EROFS ($modeDesc)")
+                val mkfsArgs = ErofsInspector.buildStockSafeArgs(
+                    stock = stockErofs,
+                    compression = pack.erofsCompression,
+                    zArg = zArg,
+                    legacyCompress = pack.legacyCompress,
+                    timestamp = pack.timestamp,
+                    fallbackUuid = UUID.randomUUID().toString(),
+                    fsConfig = layout.fsConfig,
+                    fileContexts = layout.fileContexts,
+                    outRaw = outRaw,
+                    vendorRoot = layout.vendorRoot,
+                    log = log,
+                )
+                runTool("libmkfs_erofs.so", mkfsArgs, log)
+                val repackedErofs = ErofsInspector.read(outRaw)
+                if (stockErofs != null && repackedErofs != null) {
+                    ErofsInspector.compare(stockErofs, repackedErofs, log)
+                } else if (repackedErofs != null) {
+                    for (line in ErofsInspector.format("repacked", repackedErofs)) log(line)
+                }
+            } else {
+                log("[4/5] Melakukan repack ext4 (mke2fs + e2fsdroid)")
+                Ext4Support.repack(
+                    stock = stockExt4,
+                    vendorRoot = layout.vendorRoot,
+                    fsConfig = layout.fsConfig,
+                    fileContexts = layout.fileContexts,
+                    workdir = workdir,
+                    outRaw = outRaw,
+                    timestamp = pack.timestamp,
+                    fallbackUuid = UUID.randomUUID().toString(),
+                    runTool = { bin, args, env, l -> runTool(bin, args, l, env) },
+                    log = log,
+                )
+                val repackedExt4 = Ext4Support.readSuperblock(outRaw)
+                if (stockExt4 != null && repackedExt4 != null) {
+                    Ext4Support.compare(stockExt4, repackedExt4, log)
+                } else if (repackedExt4 != null) {
+                    for (line in Ext4Support.formatSuperblock("repacked", repackedExt4)) log(line)
+                }
             }
 
             log("[5/5] Menyimpan hasil ke lokasi output")
@@ -309,7 +344,12 @@ class Patcher(private val context: Context) {
         return ImageInfo(isSparse, fs, size)
     }
 
-    private suspend fun runTool(binName: String, args: List<String>, log: suspend (String) -> Unit) {
+    private suspend fun runTool(
+        binName: String,
+        args: List<String>,
+        log: suspend (String) -> Unit,
+        env: Map<String, String> = emptyMap(),
+    ) {
         val binFile = File(nativeLibDir, binName)
         if (!binFile.exists()) {
             throw PatchException("Biner native tidak ditemukan: ${binFile.absolutePath}")
@@ -318,6 +358,9 @@ class Patcher(private val context: Context) {
         log("$ $binName ${args.joinToString(" ")}")
 
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+        if (env.isNotEmpty()) {
+            pb.environment().putAll(env)
+        }
         val proc = pb.start()
         proc.inputStream.bufferedReader().useLines { lines ->
             for (line in lines) {

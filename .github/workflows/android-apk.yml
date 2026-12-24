@@ -289,7 +289,7 @@ jobs:
             Detail build:
             - **Halaman 1 — Mesa Panfrost & PanVK**: `ilfaraketik1/mesa-advan-x1` (`${{ inputs.payload_tag || 'advan-x1-latest' }}`)
             - **Halaman 2 — Mali-G57 r54p1**: `ilfaraketik1/advan-x1-payload-r54` (`${{ inputs.r54_payload_tag || 'r54p1-latest' }}`)
-            - **Target**: Advan X1 (`MT6789H / Mali-G57 MC2 r0p1 0x9093`, EROFS raw)
+            - **Target**: Advan X1 (`MT6789H / Mali-G57 MC2 r0p1 0x9093`, EROFS / ext4 raw)
             - **SELinux**: `u:object_r:same_process_hal_file:s0`
 
       - name: Write public download link to summary
