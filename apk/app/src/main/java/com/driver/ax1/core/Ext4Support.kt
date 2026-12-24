@@ -21,13 +21,13 @@ enum class Ext4CompressionMode(val id: String, val label: String, val desc: Stri
     ),
     COMPACT(
         "compact",
-        "compact (rapat + dedup)",
-        "ext4 raw rapat: hapus resize_inode, dedup blok identik (shared_blocks), & headroom minimal. Tetap ext4 raw.",
+        "compact (rapat + dedup + shrink)",
+        "ext4 raw rapat: hapus resize_inode, dedup blok (shared_blocks), lalu tune2fs -m 0, e2fsck -f, & resize2fs -M ke ukuran minimum.",
     ),
     SPARSE(
         "sparse",
-        "sparse (img2simg)",
-        "ext4 compact lalu blok kosong dibuang ke Android sparse (libimg2simg.so). Ukuran jauh lebih kecil — khusus fastboot.",
+        "sparse (shrink + img2simg)",
+        "ext4 dirapatkan (tune2fs -m 0, e2fsck -f, resize2fs -M) lalu blok kosong dibuang ke Android sparse (libimg2simg.so) — khusus fastboot.",
     ),
     TO_EROFS(
         "erofs",
@@ -120,9 +120,15 @@ internal object Ext4Support {
     private const val MIN_EXT4_RAW_BYTES = 16L * 1024L * 1024L
     private const val MIN_EXT4_COMPACT_BYTES = 8L * 1024L * 1024L
     private const val EXT4_RAW_HEADROOM_BYTES = 8L * 1024L * 1024L
-    private const val EXT4_COMPACT_HEADROOM_BYTES = 3L * 1024L * 1024L
     private const val EXT4_SAFE_RETRY_HEADROOM_BYTES = 12L * 1024L * 1024L
     private const val MAX_SYMLINK_BYTES = 4096
+
+    private val SYSTEM_BIN_DIRS = listOf(
+        "/system/bin",
+        "/system/xbin",
+        "/vendor/bin",
+        "/data/data/com.termux/files/usr/bin",
+    )
 
     private val COMPAT_FLAGS = listOf(
         0x0001 to "DIR_PREALLOC",
@@ -646,6 +652,80 @@ internal object Ext4Support {
         return conf
     }
 
+    private fun resolveToolBinary(
+        nativeLibDir: File,
+        bundledName: String,
+        fallbackName: String,
+    ): String? {
+        val bundled = File(nativeLibDir, bundledName)
+        if (bundled.exists()) return bundledName
+        for (dir in SYSTEM_BIN_DIRS) {
+            val candidate = File(dir, fallbackName)
+            if (candidate.exists() && candidate.canExecute()) {
+                return candidate.absolutePath
+            }
+        }
+        return null
+    }
+
+    /**
+     * Memperkecil ukuran raw ext4 image ke blok fisik minimum dengan urutan:
+     *   1. tune2fs -m 0      (hapus reserved blocks agar ruang bebas bisa dipangkas penuh)
+     *   2. e2fsck -f -y      (wajib sebelum resize2fs; exit code 0 dan 1 dianggap sukses)
+     *   3. resize2fs -M      (pangkas & truncate file .img ke ukuran minimum)
+     */
+    suspend fun shrinkImage(
+        image: File,
+        nativeLibDir: File,
+        runTool: suspend (String, List<String>, Map<String, String>, Set<Int>, suspend (String) -> Unit) -> Int,
+        log: suspend (String) -> Unit,
+    ) {
+        val beforeSize = image.length()
+        val tune2fsBin = resolveToolBinary(nativeLibDir, "libtune2fs.so", "tune2fs")
+        val e2fsckBin = resolveToolBinary(nativeLibDir, "libe2fsck.so", "e2fsck")
+        val resize2fsBin = resolveToolBinary(nativeLibDir, "libresize2fs.so", "resize2fs")
+
+        if (tune2fsBin != null) {
+            runCatching {
+                runTool(tune2fsBin, listOf("-m", "0", image.absolutePath), emptyMap(), setOf(0), log)
+            }.onFailure { e ->
+                log("  WARNING: tune2fs -m 0 gagal (${e.message}); lanjut ke e2fsck -f.")
+            }
+        } else {
+            log("  WARNING: tune2fs tidak ditemukan (dilewati).")
+        }
+
+        if (e2fsckBin == null) {
+            log("  WARNING: e2fsck tidak ditemukan; langkah resize2fs -M dilewati.")
+            return
+        }
+        val fsckCode = runTool(
+            e2fsckBin,
+            listOf("-f", "-y", image.absolutePath),
+            emptyMap(),
+            setOf(0, 1),
+            log,
+        )
+        if (fsckCode == 1) {
+            log("  INFO: e2fsck memperbaiki struktur filesystem (exit 1, aman).")
+        }
+
+        if (resize2fsBin == null) {
+            log("  WARNING: resize2fs tidak ditemukan (dilewati).")
+            return
+        }
+        runTool(resize2fsBin, listOf("-M", image.absolutePath), emptyMap(), setOf(0), log)
+
+        val afterSize = image.length()
+        val saved = beforeSize - afterSize
+        if (beforeSize > 0L && saved > 0L) {
+            val pct = saved * 100L / beforeSize
+            log("  shrink selesai: $beforeSize byte -> $afterSize byte (hemat $pct%)")
+        } else {
+            log("  shrink selesai: $afterSize byte (ukuran sudah minimum)")
+        }
+    }
+
     suspend fun repack(
         stock: Ext4SuperblockInfo?,
         vendorRoot: File,
@@ -655,8 +735,9 @@ internal object Ext4Support {
         outRaw: File,
         timestamp: Long?,
         fallbackUuid: String,
+        nativeLibDir: File,
         mode: Ext4CompressionMode = Ext4CompressionMode.COMPACT,
-        runTool: suspend (String, List<String>, Map<String, String>, suspend (String) -> Unit) -> Unit,
+        runTool: suspend (String, List<String>, Map<String, String>, Set<Int>, suspend (String) -> Unit) -> Int,
         log: suspend (String) -> Unit,
     ): String {
         val blockSize = if (stock != null && stock.blockSize in setOf(1024, 2048, 4096)) {
@@ -725,7 +806,7 @@ internal object Ext4Support {
                 targetFile.absolutePath,
                 blocks.toString(),
             )
-            runTool("libmke2fs.so", mke2fsArgs, mapOf("MKE2FS_CONFIG" to mke2fsConf.absolutePath), log)
+            runTool("libmke2fs.so", mke2fsArgs, mapOf("MKE2FS_CONFIG" to mke2fsConf.absolutePath), setOf(0), log)
 
             val e2fsdroidArgs = mutableListOf("-e")
             if (useSharedBlocks) {
@@ -747,7 +828,7 @@ internal object Ext4Support {
                     targetFile.absolutePath,
                 ),
             )
-            runTool("libe2fsdroid.so", e2fsdroidArgs, emptyMap(), log)
+            runTool("libe2fsdroid.so", e2fsdroidArgs, emptyMap(), setOf(0), log)
         }
 
         val rawTarget = if (mode == Ext4CompressionMode.SPARSE) {
@@ -768,7 +849,7 @@ internal object Ext4Support {
             }
             Ext4CompressionMode.COMPACT -> {
                 val baseBytes = stats.uniqueBytes
-                val est = (baseBytes * 1.04).toLong() + EXT4_COMPACT_HEADROOM_BYTES
+                val est = (baseBytes * 1.08).toLong() + EXT4_RAW_HEADROOM_BYTES
                 try {
                     buildExt4Container(
                         targetFile = rawTarget,
@@ -777,7 +858,7 @@ internal object Ext4Support {
                         stripResizeInode = true,
                     )
                 } catch (e: PatchException) {
-                    log("  WARNING: ukuran ext4 compact terlalu ketat (${e.message}); mencoba ulang dengan headroom aman...")
+                    log("  WARNING: ukuran awal ext4 kurang (${e.message}); mencoba ulang dengan headroom aman...")
                     val safeEst = (stats.totalBytes * 1.12).toLong() + EXT4_SAFE_RETRY_HEADROOM_BYTES
                     buildExt4Container(
                         targetFile = rawTarget,
@@ -786,9 +867,10 @@ internal object Ext4Support {
                         stripResizeInode = true,
                     )
                 }
+                log("  merapatkan ext4 (tune2fs -m 0 -> e2fsck -f -y -> resize2fs -M)")
+                shrinkImage(rawTarget, nativeLibDir, runTool, log)
             }
             Ext4CompressionMode.SPARSE -> {
-                // Sparse membuang seluruh blok kosong, jadi beri headroom aman agar e2fsdroid -s tidak kehabisan ruang.
                 val est = (stats.totalBytes * 1.08).toLong() + EXT4_RAW_HEADROOM_BYTES
                 buildExt4Container(
                     targetFile = rawTarget,
@@ -796,11 +878,14 @@ internal object Ext4Support {
                     inodeHeadroom = 512L,
                     stripResizeInode = true,
                 )
+                log("  merapatkan ext4 (tune2fs -m 0 -> e2fsck -f -y -> resize2fs -M)")
+                shrinkImage(rawTarget, nativeLibDir, runTool, log)
                 log("  mengonversi ext4 -> Android sparse (libimg2simg.so)")
                 runTool(
                     "libimg2simg.so",
                     listOf(rawTarget.absolutePath, outRaw.absolutePath, blockSize.toString()),
                     emptyMap(),
+                    setOf(0),
                     log,
                 )
                 val rawSz = rawTarget.length()

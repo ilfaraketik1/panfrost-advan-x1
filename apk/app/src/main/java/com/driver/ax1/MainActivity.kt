@@ -100,6 +100,8 @@ import com.driver.ax1.core.PatchResult
 import com.driver.ax1.core.Patcher
 import com.driver.ax1.core.R54Patcher
 import com.driver.ax1.core.RefreshPatcher
+import com.driver.ax1.core.VendorPartitionDetector
+import com.driver.ax1.core.VendorPartitionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -206,6 +208,8 @@ private fun PatcherScreen(
     var outputUri by remember { mutableStateOf<Uri?>(null) }
     var inputName by remember { mutableStateOf("") }
     var outputName by remember { mutableStateOf("") }
+    var detectedPartition by remember { mutableStateOf<VendorPartitionInfo?>(null) }
+    var detectingPartition by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val logLines = remember { mutableStateListOf<String>() }
 
@@ -256,7 +260,22 @@ private fun PatcherScreen(
         tryPersistPermission(context, data, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         inputUri = uri
         inputName = displayName(context, uri)
+        detectedPartition = null
+        detectingPartition = true
         logLines.add("Input dipilih: $inputName")
+        activity.lifecycleScope.launch {
+            val info = withContext(Dispatchers.IO) {
+                VendorPartitionDetector.detectFromUri(context, uri)
+            }
+            if (inputUri == uri) {
+                detectedPartition = info
+                detectingPartition = false
+                logLines.add("Partisi terdeteksi: ${info.summary()}")
+                if (info.fs == "erofs" && info.hasCompression == false) {
+                    logLines.add("INFO: stok EROFS tanpa kompresi — saat repack akan mengikuti stok ('none').")
+                }
+            }
+        }
     }
 
     val pickOutputLauncher = rememberLauncherForActivityResult(
@@ -919,6 +938,55 @@ private fun PatcherScreen(
                         enabled = !busy,
                         onClick = { openInputFilePicker() },
                     )
+                    if (detectingPartition || detectedPartition != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            ) {
+                                val info = detectedPartition
+                                val badgeText = if (detectingPartition) "CEK..." else (info?.shortBadge() ?: "—")
+                                val detailText = if (detectingPartition) {
+                                    "Memeriksa tipe partisi vendor.img..."
+                                } else {
+                                    info?.summary() ?: ""
+                                }
+                                val isSupported = info?.isSupported == true
+                                Surface(
+                                    color = if (detectingPartition || isSupported) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    },
+                                    shape = RoundedCornerShape(6.dp),
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (detectingPartition || isSupported) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                                Text(
+                                    text = detailText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
                     FileRow(
                         label = "Output vendor.img",
                         value = outputName,
@@ -998,18 +1066,29 @@ private fun PatcherScreen(
                 }
             }
 
+            val partitionFs = detectedPartition?.fs
+            val advancedLabel = when (partitionFs) {
+                "erofs" -> "Opsi repack image lanjutan (EROFS)"
+                "ext4" -> "Opsi repack image lanjutan (ext4)"
+                else -> "Opsi repack image lanjutan"
+            }
+
             TextButton(
                 onClick = { advancedOpen = !advancedOpen },
                 enabled = !busy,
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = (if (advancedOpen) "▾ " else "▸ ") + "Opsi repack image lanjutan (EROFS / ext4)",
+                    text = (if (advancedOpen) "▾ " else "▸ ") + advancedLabel,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
 
             AnimatedVisibility(visible = advancedOpen) {
+                val showExt4Options = partitionFs == "ext4"
+                val showErofsOptions = partitionFs == "erofs" ||
+                    (partitionFs == "ext4" && ext4Mode == Ext4CompressionMode.TO_EROFS)
+
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(14.dp),
@@ -1020,132 +1099,152 @@ private fun PatcherScreen(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ExposedDropdownMenuBox(
-                            expanded = compressionMenuOpen,
-                            onExpandedChange = { compressionMenuOpen = !compressionMenuOpen },
-                        ) {
-                            OutlinedTextField(
-                                value = compressionAlgo,
-                                onValueChange = {},
-                                readOnly = true,
-                                label = { Text("Kompresi EROFS") },
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = compressionMenuOpen)
-                                },
-                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
-                                    .fillMaxWidth(),
-                            )
-                            DropdownMenu(
-                                expanded = compressionMenuOpen,
-                                onDismissRequest = { compressionMenuOpen = false },
-                            ) {
-                                EROFS_COMPRESSORS.forEach { algo ->
-                                    DropdownMenuItem(
-                                        text = { Text(if (algo == "none") "none (tanpa kompresi)" else algo) },
-                                        onClick = {
-                                            compressionAlgo = algo
-                                            if (algo == "none" || algo == "lz4") {
-                                                compressionLevel = 0f
-                                            } else if (algo == "lz4hc" && compressionLevel == 0f) {
-                                                compressionLevel = 9f
-                                            }
-                                            compressionMenuOpen = false
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        val levelEnabled = compressionAlgo != "none" && compressionAlgo != "lz4"
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Level",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(
-                                    text = compressionLevel.toInt().toString(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                            Slider(
-                                value = compressionLevel,
-                                onValueChange = { compressionLevel = it },
-                                enabled = !busy && levelEnabled,
-                                valueRange = 0f..9f,
-                                steps = 8,
-                            )
+                        if (partitionFs == null || (partitionFs != "erofs" && partitionFs != "ext4")) {
                             Text(
-                                text = when (compressionAlgo) {
-                                    "none" -> "Tanpa kompresi — ukuran image lebih besar"
-                                    "lz4" -> "lz4 tidak memakai level; aman untuk kernel 5.10"
-                                    else -> "0 = default mkfs.erofs, 9 = kompresi maksimal"
+                                text = when {
+                                    detectingPartition -> "Sedang mengecek tipe partisi vendor.img..."
+                                    partitionFs == "sparse" -> "Partisi bertipe Android sparse. Konversi ke raw EROFS/ext4 terlebih dahulu agar opsi kompresi sesuai."
+                                    partitionFs == "unknown" -> "Tipe partisi tidak dikenal. Hanya EROFS raw dan ext4 raw yang didukung."
+                                    partitionFs == "error" -> detectedPartition?.errorMessage ?: "Gagal membaca header partisi vendor.img."
+                                    else -> "Pilih file input vendor.img terlebih dahulu agar opsi kompresi otomatis menyesuaikan tipe partisi (EROFS / ext4)."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
 
-                        OptionCheckbox(
-                            label = "Mode kompatibel kernel 5.10 (-Elegacy-compress)",
-                            checked = compressionAlgo != "none" && legacyCompress,
-                            enabled = !busy && compressionAlgo != "none",
-                            onCheckedChange = { legacyCompress = it },
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                        ExposedDropdownMenuBox(
-                            expanded = ext4MenuOpen,
-                            onExpandedChange = { if (!busy) ext4MenuOpen = !ext4MenuOpen },
-                        ) {
-                            OutlinedTextField(
-                                value = ext4Mode.label,
-                                onValueChange = {},
-                                readOnly = true,
-                                enabled = !busy,
-                                label = { Text("Kompresi / Mode output ext4") },
-                                trailingIcon = {
-                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = ext4MenuOpen)
-                                },
-                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-                                modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
-                                    .fillMaxWidth(),
-                            )
-                            DropdownMenu(
+                        if (showExt4Options) {
+                            ExposedDropdownMenuBox(
                                 expanded = ext4MenuOpen,
-                                onDismissRequest = { ext4MenuOpen = false },
+                                onExpandedChange = { if (!busy) ext4MenuOpen = !ext4MenuOpen },
                             ) {
-                                Ext4CompressionMode.entries.forEach { mode ->
-                                    DropdownMenuItem(
-                                        text = { Text(mode.label) },
-                                        onClick = {
-                                            ext4Mode = mode
-                                            ext4MenuOpen = false
-                                        },
-                                    )
+                                OutlinedTextField(
+                                    value = ext4Mode.label,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    enabled = !busy,
+                                    label = { Text("Kompresi / Mode output ext4") },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = ext4MenuOpen)
+                                    },
+                                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                                    modifier = Modifier
+                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
+                                        .fillMaxWidth(),
+                                )
+                                DropdownMenu(
+                                    expanded = ext4MenuOpen,
+                                    onDismissRequest = { ext4MenuOpen = false },
+                                ) {
+                                    Ext4CompressionMode.entries.forEach { mode ->
+                                        DropdownMenuItem(
+                                            text = { Text(mode.label) },
+                                            onClick = {
+                                                ext4Mode = mode
+                                                ext4MenuOpen = false
+                                            },
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        Text(
-                            text = ext4Mode.desc,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        if (ext4Mode == Ext4CompressionMode.TO_EROFS) {
                             Text(
-                                text = "Konversi ext4 → EROFS akan memakai Kompresi EROFS di atas ($compressionAlgo). Pastikan kernel & fstab mendukung EROFS.",
+                                text = ext4Mode.desc,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (ext4Mode == Ext4CompressionMode.TO_EROFS) {
+                                Text(
+                                    text = "Konversi ext4 → EROFS akan memakai pilihan Kompresi EROFS di bawah. Pastikan kernel & fstab mendukung EROFS.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                            }
+                        }
+
+                        if (showErofsOptions) {
+                            ExposedDropdownMenuBox(
+                                expanded = compressionMenuOpen,
+                                onExpandedChange = { if (!busy) compressionMenuOpen = !compressionMenuOpen },
+                            ) {
+                                OutlinedTextField(
+                                    value = compressionAlgo,
+                                    onValueChange = {},
+                                    readOnly = true,
+                                    enabled = !busy,
+                                    label = { Text("Kompresi EROFS") },
+                                    trailingIcon = {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = compressionMenuOpen)
+                                    },
+                                    colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                                    modifier = Modifier
+                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
+                                        .fillMaxWidth(),
+                                )
+                                DropdownMenu(
+                                    expanded = compressionMenuOpen,
+                                    onDismissRequest = { compressionMenuOpen = false },
+                                ) {
+                                    EROFS_COMPRESSORS.forEach { algo ->
+                                        DropdownMenuItem(
+                                            text = { Text(if (algo == "none") "none (tanpa kompresi)" else algo) },
+                                            onClick = {
+                                                compressionAlgo = algo
+                                                if (algo == "none" || algo == "lz4") {
+                                                    compressionLevel = 0f
+                                                } else if (algo == "lz4hc" && compressionLevel == 0f) {
+                                                    compressionLevel = 9f
+                                                }
+                                                compressionMenuOpen = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+
+                            val levelEnabled = compressionAlgo != "none" && compressionAlgo != "lz4"
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Level",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = compressionLevel.toInt().toString(),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                                Slider(
+                                    value = compressionLevel,
+                                    onValueChange = { compressionLevel = it },
+                                    enabled = !busy && levelEnabled,
+                                    valueRange = 0f..9f,
+                                    steps = 8,
+                                )
+                                Text(
+                                    text = when (compressionAlgo) {
+                                        "none" -> "Tanpa kompresi — ukuran image lebih besar"
+                                        "lz4" -> "lz4 tidak memakai level; aman untuk kernel 5.10"
+                                        else -> "0 = default mkfs.erofs, 9 = kompresi maksimal"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            OptionCheckbox(
+                                label = "Mode kompatibel kernel 5.10 (-Elegacy-compress)",
+                                checked = compressionAlgo != "none" && legacyCompress,
+                                enabled = !busy && compressionAlgo != "none",
+                                onCheckedChange = { legacyCompress = it },
                             )
                         }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        if (showExt4Options || showErofsOptions) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        }
 
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
@@ -1161,11 +1260,19 @@ private fun PatcherScreen(
                                 },
                             ) { Text("Now") }
                         }
-                        Text(
-                            text = "ext4 tidak memiliki kompresi blok bawaan seperti lz4/zstd; gunakan 'compact' (rapat + dedup), 'sparse' (buang blok kosong via img2simg untuk fastboot), atau 'convert ke EROFS' untuk kompresi penuh.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        if (showExt4Options) {
+                            Text(
+                                text = "ext4 tidak memiliki kompresi blok bawaan seperti lz4/zstd; mode 'compact' otomatis menjalankan tune2fs -m 0, e2fsck -f, dan resize2fs -M agar ukuran raw minimum.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else if (showErofsOptions) {
+                            Text(
+                                text = "Opsi di atas menyesuaikan partisi EROFS. Jika stok EROFS tanpa kompresi, mkfs.erofs otomatis memakai 'none'.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

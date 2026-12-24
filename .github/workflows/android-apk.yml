@@ -164,6 +164,83 @@ jobs:
           done
           ls -lh bin/Android/aarch64/
 
+      - name: Cache static arm64 e2fsprogs binaries
+        id: cache-e2fsprogs
+        uses: actions/cache@v4
+        with:
+          path: |
+            bin/Android/aarch64/e2fsck
+            bin/Android/aarch64/resize2fs
+            bin/Android/aarch64/tune2fs
+          key: e2fsprogs-arm64-musl-v1.47.1-1
+
+      - name: Build static arm64 e2fsprogs (e2fsck, resize2fs, tune2fs)
+        run: |
+          set -euo pipefail
+          mkdir -p bin/Android/aarch64
+          if [ -s bin/Android/aarch64/e2fsck ] && [ -s bin/Android/aarch64/resize2fs ] && [ -s bin/Android/aarch64/tune2fs ]; then
+            echo "Using cached static arm64 e2fsprogs binaries."
+            chmod +x bin/Android/aarch64/e2fsck bin/Android/aarch64/resize2fs bin/Android/aarch64/tune2fs
+            file bin/Android/aarch64/e2fsck bin/Android/aarch64/resize2fs bin/Android/aarch64/tune2fs
+            exit 0
+          fi
+
+          WORK="$(mktemp -d)"
+          trap 'rm -rf "$WORK"' EXIT
+
+          echo "Downloading aarch64-linux-musl cross compiler..."
+          curl -fsSL -o "${WORK}/musl.tgz" "https://musl.cc/aarch64-linux-musl-cross.tgz"
+          tar -xzf "${WORK}/musl.tgz" -C "${WORK}"
+          export PATH="${WORK}/aarch64-linux-musl-cross/bin:${PATH}"
+
+          echo "Downloading e2fsprogs v1.47.1..."
+          curl -fsSL -o "${WORK}/e2fsprogs.tar.gz" "https://github.com/tytso/e2fsprogs/archive/refs/tags/v1.47.1.tar.gz"
+          tar -xzf "${WORK}/e2fsprogs.tar.gz" -C "${WORK}"
+          mkdir -p "${WORK}/build"
+          cd "${WORK}/build"
+
+          "${WORK}/e2fsprogs-1.47.1/configure" \
+            --host=aarch64-linux-musl \
+            --disable-nls \
+            --disable-elf-shlibs \
+            --disable-bsd-shlibs \
+            --disable-profile \
+            --disable-uuidd \
+            --disable-fuse2fs \
+            --disable-fsck \
+            --disable-defrag \
+            --disable-e2initrd-helper \
+            --disable-imager \
+            --disable-debugfs \
+            --disable-testio-debug \
+            --enable-libuuid \
+            --enable-libblkid \
+            CC=aarch64-linux-musl-gcc \
+            CFLAGS="-O2" \
+            LDFLAGS="-static"
+
+          make -j"$(nproc)" libs
+          make -j"$(nproc)" -C e2fsck e2fsck LDFLAGS="-static"
+          make -j"$(nproc)" -C resize resize2fs LDFLAGS="-static"
+          make -j"$(nproc)" -C misc tune2fs LDFLAGS="-static"
+
+          aarch64-linux-musl-strip e2fsck/e2fsck resize/resize2fs misc/tune2fs
+          cp e2fsck/e2fsck "${GITHUB_WORKSPACE}/bin/Android/aarch64/e2fsck"
+          cp resize/resize2fs "${GITHUB_WORKSPACE}/bin/Android/aarch64/resize2fs"
+          cp misc/tune2fs "${GITHUB_WORKSPACE}/bin/Android/aarch64/tune2fs"
+          chmod +x "${GITHUB_WORKSPACE}/bin/Android/aarch64/e2fsck" \
+            "${GITHUB_WORKSPACE}/bin/Android/aarch64/resize2fs" \
+            "${GITHUB_WORKSPACE}/bin/Android/aarch64/tune2fs"
+
+          for b in e2fsck resize2fs tune2fs; do
+            INFO="$(file "${GITHUB_WORKSPACE}/bin/Android/aarch64/${b}")"
+            echo "${INFO}"
+            echo "${INFO}" | grep -q "ELF 64-bit" || { echo "ERROR: ${b} bukan ELF 64-bit" >&2; exit 1; }
+            echo "${INFO}" | grep -q "aarch64" || { echo "ERROR: ${b} bukan aarch64" >&2; exit 1; }
+            echo "${INFO}" | grep -q "statically linked" || { echo "ERROR: ${b} bukan static binary" >&2; exit 1; }
+          done
+          ls -lh "${GITHUB_WORKSPACE}/bin/Android/aarch64/"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:

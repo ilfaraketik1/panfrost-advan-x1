@@ -255,8 +255,9 @@ class R54Patcher(private val context: Context) {
                     outRaw = outRaw,
                     timestamp = options.timestamp,
                     fallbackUuid = UUID.randomUUID().toString(),
+                    nativeLibDir = nativeLibDir,
                     mode = options.ext4Mode,
-                    runTool = { bin, args, env, l -> runTool(bin, args, l, env) },
+                    runTool = { bin, args, env, allowed, l -> runTool(bin, args, l, env, allowed) },
                     log = log,
                 )
                 if (options.ext4Mode != Ext4CompressionMode.SPARSE) {
@@ -429,13 +430,14 @@ class R54Patcher(private val context: Context) {
         args: List<String>,
         log: suspend (String) -> Unit,
         env: Map<String, String> = emptyMap(),
-    ) {
-        val binFile = File(nativeLibDir, binName)
+        allowedExitCodes: Set<Int> = setOf(0),
+    ): Int {
+        val binFile = if (binName.startsWith("/")) File(binName) else File(nativeLibDir, binName)
         if (!binFile.exists()) {
             throw PatchException("Biner native tidak ditemukan: ${binFile.absolutePath}")
         }
         val cmd = listOf(binFile.absolutePath) + args
-        log("$ $binName ${args.joinToString(" ")}")
+        log("$ ${binFile.name} ${args.joinToString(" ")}")
 
         val pb = ProcessBuilder(cmd).redirectErrorStream(true)
         if (env.isNotEmpty()) {
@@ -450,9 +452,10 @@ class R54Patcher(private val context: Context) {
             }
         }
         val code = proc.waitFor()
-        if (code != 0) {
-            throw PatchException("$binName keluar dengan status $code")
+        if (code !in allowedExitCodes) {
+            throw PatchException("${binFile.name} keluar dengan status $code")
         }
+        return code
     }
 
     private data class VendorLayout(

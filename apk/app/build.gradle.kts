@@ -134,6 +134,9 @@ val nativeBinaryRenames =
         "mke2fs" to "libmke2fs.so",
         "e2fsdroid" to "libe2fsdroid.so",
         "img2simg" to "libimg2simg.so",
+        "e2fsck" to "libe2fsck.so",
+        "resize2fs" to "libresize2fs.so",
+        "tune2fs" to "libtune2fs.so",
     )
 
 val prepareNativeBinaries =
