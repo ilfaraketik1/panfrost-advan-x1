@@ -188,13 +188,29 @@ jobs:
           WORK="$(mktemp -d)"
           trap 'rm -rf "$WORK"' EXIT
 
-          echo "Downloading aarch64-linux-musl cross compiler..."
-          curl -fsSL -o "${WORK}/musl.tgz" "https://musl.cc/aarch64-linux-musl-cross.tgz"
-          tar -xzf "${WORK}/musl.tgz" -C "${WORK}"
-          export PATH="${WORK}/aarch64-linux-musl-cross/bin:${PATH}"
+          echo "Downloading Bootlin aarch64-musl cross compiler..."
+          curl -fSL --connect-timeout 20 --retry 3 --retry-delay 5 \
+            -o "${WORK}/tc.tar.xz" \
+            "https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--musl--stable-2024.05-1.tar.xz"
+          mkdir -p "${WORK}/tc"
+          tar -xJf "${WORK}/tc.tar.xz" -C "${WORK}/tc" --strip-components=1
+          export PATH="${WORK}/tc/bin:${PATH}"
+
+          if [ -x "${WORK}/tc/bin/aarch64-buildroot-linux-musl-gcc" ]; then
+            TC_PREFIX="aarch64-buildroot-linux-musl"
+          elif [ -x "${WORK}/tc/bin/aarch64-linux-gcc" ]; then
+            TC_PREFIX="aarch64-linux"
+          else
+            TC_GCC="$(find "${WORK}/tc/bin" -maxdepth 1 -name 'aarch64-*-gcc' -type f | head -n1)"
+            TC_PREFIX="$(basename "${TC_GCC}" -gcc)"
+          fi
+          echo "Using cross compiler: ${TC_PREFIX}-gcc"
+          "${TC_PREFIX}-gcc" --version | head -n1
 
           echo "Downloading e2fsprogs v1.47.1..."
-          curl -fsSL -o "${WORK}/e2fsprogs.tar.gz" "https://github.com/tytso/e2fsprogs/archive/refs/tags/v1.47.1.tar.gz"
+          curl -fSL --connect-timeout 20 --retry 3 --retry-delay 5 \
+            -o "${WORK}/e2fsprogs.tar.gz" \
+            "https://github.com/tytso/e2fsprogs/archive/refs/tags/v1.47.1.tar.gz"
           tar -xzf "${WORK}/e2fsprogs.tar.gz" -C "${WORK}"
           mkdir -p "${WORK}/build"
           cd "${WORK}/build"
@@ -215,7 +231,10 @@ jobs:
             --disable-testio-debug \
             --enable-libuuid \
             --enable-libblkid \
-            CC=aarch64-linux-musl-gcc \
+            CC="${TC_PREFIX}-gcc" \
+            AR="${TC_PREFIX}-ar" \
+            RANLIB="${TC_PREFIX}-ranlib" \
+            STRIP="${TC_PREFIX}-strip" \
             CFLAGS="-O2" \
             LDFLAGS="-static"
 
@@ -224,7 +243,7 @@ jobs:
           make -j"$(nproc)" -C resize resize2fs LDFLAGS="-static"
           make -j"$(nproc)" -C misc tune2fs LDFLAGS="-static"
 
-          aarch64-linux-musl-strip e2fsck/e2fsck resize/resize2fs misc/tune2fs
+          "${TC_PREFIX}-strip" e2fsck/e2fsck resize/resize2fs misc/tune2fs
           cp e2fsck/e2fsck "${GITHUB_WORKSPACE}/bin/Android/aarch64/e2fsck"
           cp resize/resize2fs "${GITHUB_WORKSPACE}/bin/Android/aarch64/resize2fs"
           cp misc/tune2fs "${GITHUB_WORKSPACE}/bin/Android/aarch64/tune2fs"
