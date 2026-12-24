@@ -95,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import com.driver.ax1.core.Ext4CompressionMode
 import com.driver.ax1.core.PatchResult
 import com.driver.ax1.core.Patcher
 import com.driver.ax1.core.R54Patcher
@@ -230,11 +231,13 @@ private fun PatcherScreen(
     var ocBootMenuOpen by remember { mutableStateOf(false) }
     val ocLogLines = remember { mutableStateListOf<String>() }
 
-    // Shared EROFS options
+    // Shared EROFS / ext4 options
     var advancedOpen by remember { mutableStateOf(false) }
     var compressionAlgo by remember { mutableStateOf("lz4") }
     var compressionLevel by remember { mutableFloatStateOf(0f) }
     var legacyCompress by remember { mutableStateOf(true) }
+    var ext4Mode by remember { mutableStateOf(Ext4CompressionMode.COMPACT) }
+    var ext4MenuOpen by remember { mutableStateOf(false) }
     var utcInput by remember { mutableStateOf("") }
     var compressionMenuOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -1094,6 +1097,56 @@ private fun PatcherScreen(
                             onCheckedChange = { legacyCompress = it },
                         )
 
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                        ExposedDropdownMenuBox(
+                            expanded = ext4MenuOpen,
+                            onExpandedChange = { if (!busy) ext4MenuOpen = !ext4MenuOpen },
+                        ) {
+                            OutlinedTextField(
+                                value = ext4Mode.label,
+                                onValueChange = {},
+                                readOnly = true,
+                                enabled = !busy,
+                                label = { Text("Kompresi / Mode output ext4") },
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = ext4MenuOpen)
+                                },
+                                colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = !busy)
+                                    .fillMaxWidth(),
+                            )
+                            DropdownMenu(
+                                expanded = ext4MenuOpen,
+                                onDismissRequest = { ext4MenuOpen = false },
+                            ) {
+                                Ext4CompressionMode.entries.forEach { mode ->
+                                    DropdownMenuItem(
+                                        text = { Text(mode.label) },
+                                        onClick = {
+                                            ext4Mode = mode
+                                            ext4MenuOpen = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = ext4Mode.desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (ext4Mode == Ext4CompressionMode.TO_EROFS) {
+                            Text(
+                                text = "Konversi ext4 → EROFS akan memakai Kompresi EROFS di atas ($compressionAlgo). Pastikan kernel & fstab mendukung EROFS.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = utcInput,
@@ -1109,7 +1162,7 @@ private fun PatcherScreen(
                             ) { Text("Now") }
                         }
                         Text(
-                            text = "Catatan: opsi kompresi & legacy hanya berlaku untuk image EROFS. Untuk ext4 raw, APK mempertahankan block size/inode/UUID/SELinux stok dan melakukan repack via mke2fs + e2fsdroid (timestamp UTC ikut dipakai bila diisi).",
+                            text = "ext4 tidak memiliki kompresi blok bawaan seperti lz4/zstd; gunakan 'compact' (rapat + dedup), 'sparse' (buang blok kosong via img2simg untuk fastboot), atau 'convert ke EROFS' untuk kompresi penuh.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1158,6 +1211,7 @@ private fun PatcherScreen(
                                         timestamp = ts,
                                         loaderMode = loaderMode,
                                         forceHwuiSkiagl = true,
+                                        ext4Mode = ext4Mode,
                                     )
                                     Patcher(context).run(inUri, targetOutput, pack) { line ->
                                         activity.runOnUiThread { logLines.add(line) }
@@ -1172,6 +1226,7 @@ private fun PatcherScreen(
                                         applyEglYuvProps = applyEglYuvProps,
                                         verifyChecksums = verifyChecksums,
                                         enforceStockMaliProps = enforceStockMaliProps,
+                                        ext4Mode = ext4Mode,
                                     )
                                     R54Patcher(context).run(inUri, targetOutput, opts) { line ->
                                         activity.runOnUiThread { logLines.add(line) }
@@ -1182,18 +1237,35 @@ private fun PatcherScreen(
                         busy = false
                         result.onSuccess { meta: PatchResult ->
                             val actualFileName = outputName.ifBlank { targetName }
+                            val diffBytes = meta.outputSize - meta.inputSize
+                            val diffPct = if (meta.inputSize > 0L) (diffBytes * 100L / meta.inputSize) else 0L
+                            val diffLabel = when {
+                                diffBytes < 0L -> "hemat ${-diffPct}%"
+                                diffBytes > 0L -> "+$diffPct%"
+                                else -> "0%"
+                            }
                             logLines.add("")
                             logLines.add(
-                                "SELESAI [${meta.inputFs.uppercase()}] — ${meta.outputSize} byte disimpan ke $savedLabel " +
+                                "SELESAI [${meta.outputFormat.uppercase()}] — ${meta.outputSize} byte ($diffLabel vs input) disimpan ke $savedLabel " +
                                     "(${meta.overlaidCount} lib64, ${meta.seLinuxEntriesAdded} SELinux, " +
                                     "mode ${meta.loaderMode}).",
                             )
                             logLines.add(
                                 "Flash via fastboot: fastboot flash vendor $actualFileName",
                             )
-                            logLines.add(
-                                "Via recovery: pilih vendor hasil patch ($actualFileName) lalu centang bagian vendor img.",
-                            )
+                            if (meta.outputFormat == "ext4-sparse") {
+                                logLines.add(
+                                    "Catatan: output berformat Android sparse (khusus fastboot flash vendor).",
+                                )
+                            } else if (meta.outputFormat == "ext4→erofs") {
+                                logLines.add(
+                                    "Catatan: output dikonversi ke EROFS — pastikan kernel & fstab mendukung EROFS.",
+                                )
+                            } else {
+                                logLines.add(
+                                    "Via recovery: pilih vendor hasil patch ($actualFileName) lalu centang bagian vendor img.",
+                                )
+                            }
                             logLines.add(
                                 "Catatan: pastikan bootloader unlocked dan vbmeta verity nonaktif.",
                             )

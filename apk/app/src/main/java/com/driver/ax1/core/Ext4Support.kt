@@ -2,15 +2,39 @@ package com.driver.ax1.core
 
 import android.system.Os
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
-import java.util.UUID
+import java.security.MessageDigest
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
+
+enum class Ext4CompressionMode(val id: String, val label: String, val desc: String) {
+    RAW(
+        "raw",
+        "none (raw ext4)",
+        "ext4 raw standar tanpa dedup/sparse (paling kompatibel untuk semua kernel & recovery, ukuran lebih besar).",
+    ),
+    COMPACT(
+        "compact",
+        "compact (rapat + dedup)",
+        "ext4 raw rapat: hapus resize_inode, dedup blok identik (shared_blocks), & headroom minimal. Tetap ext4 raw.",
+    ),
+    SPARSE(
+        "sparse",
+        "sparse (img2simg)",
+        "ext4 compact lalu blok kosong dibuang ke Android sparse (libimg2simg.so). Ukuran jauh lebih kecil — khusus fastboot.",
+    ),
+    TO_EROFS(
+        "erofs",
+        "convert ke EROFS (kompresi penuh)",
+        "Konversi ext4 ke EROFS memakai pilihan Kompresi EROFS di atas (lz4/lz4hc/lzma/deflate/zstd). Butuh kernel/fstab EROFS.",
+    ),
+}
 
 internal data class Ext4SuperblockInfo(
     val inodesCount: Long,
@@ -93,8 +117,11 @@ internal object Ext4Support {
     private const val ROOT_INODE = 2
     private const val DEFAULT_VENDOR_FILE_CONTEXT = "u:object_r:vendor_file:s0"
     private const val COPY_BUF_SIZE = 64 * 1024
-    private const val MIN_EXT4_IMAGE_BYTES = 32L * 1024L * 1024L
-    private const val EXT4_HEADROOM_BYTES = 16L * 1024L * 1024L
+    private const val MIN_EXT4_RAW_BYTES = 16L * 1024L * 1024L
+    private const val MIN_EXT4_COMPACT_BYTES = 8L * 1024L * 1024L
+    private const val EXT4_RAW_HEADROOM_BYTES = 8L * 1024L * 1024L
+    private const val EXT4_COMPACT_HEADROOM_BYTES = 3L * 1024L * 1024L
+    private const val EXT4_SAFE_RETRY_HEADROOM_BYTES = 12L * 1024L * 1024L
     private const val MAX_SYMLINK_BYTES = 4096
 
     private val COMPAT_FLAGS = listOf(
@@ -499,9 +526,31 @@ internal object Ext4Support {
         )
     }
 
-    private fun countTreeStats(dir: File): Pair<Long, Long> {
+    private fun sha256File(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buf = ByteArray(COPY_BUF_SIZE)
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private data class TreeStats(
+        val totalBytes: Long,
+        val uniqueBytes: Long,
+        val entryCount: Long,
+        val duplicateFiles: Int,
+    )
+
+    private fun countTreeStats(dir: File, blockSize: Int, dedupFiles: Boolean): TreeStats {
+        val bs = blockSize.toLong()
         var totalBytes = 0L
         var entryCount = 0L
+        val filesBySize = if (dedupFiles) mutableMapOf<Long, MutableList<File>>() else null
         val stack = ArrayDeque<File>()
         stack.addLast(dir)
         while (stack.isNotEmpty()) {
@@ -513,21 +562,47 @@ internal object Ext4Support {
                 when {
                     Files.isSymbolicLink(path) -> {
                         val targetLen = runCatching { Files.readSymbolicLink(path).toString().length }.getOrDefault(64)
-                        totalBytes += if (targetLen > 60) 4096L else 0L
+                        totalBytes += if (targetLen > 60) bs else 0L
                     }
                     child.isDirectory -> {
-                        totalBytes += 4096L
+                        totalBytes += bs
                         stack.addLast(child)
                     }
                     child.isFile -> {
                         val len = child.length()
-                        // Bulatkan ke 4 KiB untuk memperkirakan ukuran blok data aktual ext4.
-                        totalBytes += ((len + 4095L) / 4096L) * 4096L
+                        val aligned = ((len + bs - 1L) / bs) * bs
+                        totalBytes += aligned
+                        if (filesBySize != null && len >= bs) {
+                            filesBySize.getOrPut(len) { mutableListOf() }.add(child)
+                        }
                     }
                 }
             }
         }
-        return totalBytes to entryCount
+
+        var savedBytes = 0L
+        var duplicateFiles = 0
+        if (filesBySize != null) {
+            for ((len, group) in filesBySize) {
+                if (group.size < 2) continue
+                val aligned = ((len + bs - 1L) / bs) * bs
+                val seenHashes = mutableSetOf<String>()
+                for (f in group) {
+                    val h = runCatching { sha256File(f) }.getOrNull() ?: continue
+                    if (!seenHashes.add(h)) {
+                        savedBytes += aligned
+                        duplicateFiles++
+                    }
+                }
+            }
+        }
+
+        return TreeStats(
+            totalBytes = totalBytes,
+            uniqueBytes = max(0L, totalBytes - savedBytes),
+            entryCount = entryCount,
+            duplicateFiles = duplicateFiles,
+        )
     }
 
     private fun ensureRootFsConfigEntries(fsConfig: File, rootMode: String = "0755") {
@@ -580,20 +655,21 @@ internal object Ext4Support {
         outRaw: File,
         timestamp: Long?,
         fallbackUuid: String,
+        mode: Ext4CompressionMode = Ext4CompressionMode.COMPACT,
         runTool: suspend (String, List<String>, Map<String, String>, suspend (String) -> Unit) -> Unit,
         log: suspend (String) -> Unit,
-    ) {
+    ): String {
         val blockSize = if (stock != null && stock.blockSize in setOf(1024, 2048, 4096)) {
             stock.blockSize
         } else {
             4096
         }
         val inodeSize = if (stock != null && stock.inodeSize >= 256) stock.inodeSize else 256
-        val (treeBytes, treeEntries) = countTreeStats(vendorRoot)
-        val estimatedBytes = (treeBytes * 1.15).toLong() + EXT4_HEADROOM_BYTES
-        val targetBytes = max(estimatedBytes, MIN_EXT4_IMAGE_BYTES)
-        val blocks = ceil(targetBytes.toDouble() / blockSize.toDouble()).toLong()
-        val inodes = max(treeEntries + 1024L, 4096L)
+        val useSharedBlocks = mode == Ext4CompressionMode.COMPACT || mode == Ext4CompressionMode.SPARSE
+        val stats = countTreeStats(vendorRoot, blockSize, dedupFiles = useSharedBlocks)
+        if (stats.duplicateFiles > 0) {
+            log("  deteksi duplikat ext4: ${stats.duplicateFiles} file identik (hemat estimasi ${(stats.totalBytes - stats.uniqueBytes) / 1024} KiB)")
+        }
 
         val uuid = if (stock != null && stock.uuid != "00000000-0000-0000-0000-000000000000") {
             stock.uuid
@@ -609,32 +685,11 @@ internal object Ext4Support {
             "vendor"
         }
 
-        val featureOpts = mutableListOf("^has_journal")
-        if (stock != null && !stock.is64Bit && blocks <= 0xFFFFFFFFL) {
-            featureOpts.add("^64bit")
-        }
-
         val mke2fsConf = writeMke2fsConfig(workdir)
-        val mke2fsArgs = mutableListOf(
-            "-t", "ext4",
-            "-L", label,
-            "-b", blockSize.toString(),
-            "-I", inodeSize.toString(),
-            "-N", inodes.toString(),
-            "-m", "0",
-            "-M", "/vendor",
-            "-O", featureOpts.joinToString(","),
-            "-U", uuid,
-            outRaw.absolutePath,
-            blocks.toString(),
-        )
-        runTool("libmke2fs.so", mke2fsArgs, mapOf("MKE2FS_CONFIG" to mke2fsConf.absolutePath), log)
-
         if (fsConfig != null && fsConfig.exists()) {
             ensureRootFsConfigEntries(fsConfig)
         }
 
-        val e2fsdroidArgs = mutableListOf("-e")
         val effectiveTs = timestamp ?: stock?.let { s ->
             when {
                 s.mkfsTime > 0L -> s.mkfsTime
@@ -642,23 +697,129 @@ internal object Ext4Support {
                 else -> null
             }
         }
-        if (effectiveTs != null && effectiveTs > 0L) {
-            e2fsdroidArgs.addAll(listOf("-T", effectiveTs.toString()))
+
+        suspend fun buildExt4Container(targetFile: File, targetBytes: Long, inodeHeadroom: Long, stripResizeInode: Boolean) {
+            val blocks = ceil(targetBytes.toDouble() / blockSize.toDouble()).toLong()
+            val inodeFloor = if (stripResizeInode) 1024L else 2048L
+            val inodes = max(stats.entryCount + inodeHeadroom, inodeFloor)
+
+            val featureOpts = mutableListOf("^has_journal")
+            if (stripResizeInode) {
+                featureOpts.add("^resize_inode")
+            }
+            if (stock != null && !stock.is64Bit && blocks <= 0xFFFFFFFFL) {
+                featureOpts.add("^64bit")
+            }
+
+            if (targetFile.exists()) targetFile.delete()
+            val mke2fsArgs = mutableListOf(
+                "-t", "ext4",
+                "-L", label,
+                "-b", blockSize.toString(),
+                "-I", inodeSize.toString(),
+                "-N", inodes.toString(),
+                "-m", "0",
+                "-M", "/vendor",
+                "-O", featureOpts.joinToString(","),
+                "-U", uuid,
+                targetFile.absolutePath,
+                blocks.toString(),
+            )
+            runTool("libmke2fs.so", mke2fsArgs, mapOf("MKE2FS_CONFIG" to mke2fsConf.absolutePath), log)
+
+            val e2fsdroidArgs = mutableListOf("-e")
+            if (useSharedBlocks) {
+                e2fsdroidArgs.add("-s")
+            }
+            if (effectiveTs != null && effectiveTs > 0L) {
+                e2fsdroidArgs.addAll(listOf("-T", effectiveTs.toString()))
+            }
+            if (fileContexts != null && fileContexts.exists()) {
+                e2fsdroidArgs.addAll(listOf("-S", fileContexts.absolutePath))
+            }
+            if (fsConfig != null && fsConfig.exists()) {
+                e2fsdroidArgs.addAll(listOf("-C", fsConfig.absolutePath))
+            }
+            e2fsdroidArgs.addAll(
+                listOf(
+                    "-a", "/vendor",
+                    "-f", vendorRoot.absolutePath,
+                    targetFile.absolutePath,
+                ),
+            )
+            runTool("libe2fsdroid.so", e2fsdroidArgs, emptyMap(), log)
         }
-        if (fileContexts != null && fileContexts.exists()) {
-            e2fsdroidArgs.addAll(listOf("-S", fileContexts.absolutePath))
+
+        val rawTarget = if (mode == Ext4CompressionMode.SPARSE) {
+            File(workdir, "vendor.ext4.raw.tmp.img")
+        } else {
+            outRaw
         }
-        if (fsConfig != null && fsConfig.exists()) {
-            e2fsdroidArgs.addAll(listOf("-C", fsConfig.absolutePath))
+
+        when (mode) {
+            Ext4CompressionMode.RAW -> {
+                val est = (stats.totalBytes * 1.08).toLong() + EXT4_RAW_HEADROOM_BYTES
+                buildExt4Container(
+                    targetFile = rawTarget,
+                    targetBytes = max(est, MIN_EXT4_RAW_BYTES),
+                    inodeHeadroom = 512L,
+                    stripResizeInode = false,
+                )
+            }
+            Ext4CompressionMode.COMPACT -> {
+                val baseBytes = stats.uniqueBytes
+                val est = (baseBytes * 1.04).toLong() + EXT4_COMPACT_HEADROOM_BYTES
+                try {
+                    buildExt4Container(
+                        targetFile = rawTarget,
+                        targetBytes = max(est, MIN_EXT4_COMPACT_BYTES),
+                        inodeHeadroom = 256L,
+                        stripResizeInode = true,
+                    )
+                } catch (e: PatchException) {
+                    log("  WARNING: ukuran ext4 compact terlalu ketat (${e.message}); mencoba ulang dengan headroom aman...")
+                    val safeEst = (stats.totalBytes * 1.12).toLong() + EXT4_SAFE_RETRY_HEADROOM_BYTES
+                    buildExt4Container(
+                        targetFile = rawTarget,
+                        targetBytes = max(safeEst, MIN_EXT4_RAW_BYTES),
+                        inodeHeadroom = 512L,
+                        stripResizeInode = true,
+                    )
+                }
+            }
+            Ext4CompressionMode.SPARSE -> {
+                // Sparse membuang seluruh blok kosong, jadi beri headroom aman agar e2fsdroid -s tidak kehabisan ruang.
+                val est = (stats.totalBytes * 1.08).toLong() + EXT4_RAW_HEADROOM_BYTES
+                buildExt4Container(
+                    targetFile = rawTarget,
+                    targetBytes = max(est, MIN_EXT4_RAW_BYTES),
+                    inodeHeadroom = 512L,
+                    stripResizeInode = true,
+                )
+                log("  mengonversi ext4 -> Android sparse (libimg2simg.so)")
+                runTool(
+                    "libimg2simg.so",
+                    listOf(rawTarget.absolutePath, outRaw.absolutePath, blockSize.toString()),
+                    emptyMap(),
+                    log,
+                )
+                val rawSz = rawTarget.length()
+                val sparseSz = outRaw.length()
+                val pct = if (rawSz > 0L) ((rawSz - sparseSz) * 100L / rawSz) else 0L
+                log("  sparse selesai: $rawSz byte -> $sparseSz byte (hemat $pct%)")
+                rawTarget.delete()
+            }
+            Ext4CompressionMode.TO_EROFS -> {
+                throw PatchException("Internal error: mode TO_EROFS ditangani oleh libmkfs_erofs.so.")
+            }
         }
-        e2fsdroidArgs.addAll(
-            listOf(
-                "-a", "/vendor",
-                "-f", vendorRoot.absolutePath,
-                outRaw.absolutePath,
-            ),
-        )
-        runTool("libe2fsdroid.so", e2fsdroidArgs, emptyMap(), log)
+
+        return when (mode) {
+            Ext4CompressionMode.RAW -> "ext4"
+            Ext4CompressionMode.COMPACT -> "ext4-compact"
+            Ext4CompressionMode.SPARSE -> "ext4-sparse"
+            Ext4CompressionMode.TO_EROFS -> "erofs"
+        }
     }
 
     private data class Ext4Inode(

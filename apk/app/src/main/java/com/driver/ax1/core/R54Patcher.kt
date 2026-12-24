@@ -30,6 +30,7 @@ class R54Patcher(private val context: Context) {
         val applyEglYuvProps: Boolean = true,
         val verifyChecksums: Boolean = true,
         val enforceStockMaliProps: Boolean = false,
+        val ext4Mode: Ext4CompressionMode = Ext4CompressionMode.COMPACT,
     ) {
         fun erofsCompressArg(): String? {
             if (erofsCompression == "none") return null
@@ -203,21 +204,32 @@ class R54Patcher(private val context: Context) {
             mergeBuildProp(buildProp, propsToSet, log)
 
             val outRaw = File(workdir, "vendor.r54p1.img")
-            if (info.fs == "erofs") {
+            val outputFormat: String
+            if (info.fs == "erofs" || options.ext4Mode == Ext4CompressionMode.TO_EROFS) {
                 val zArg = options.erofsCompressArg()
                 val modeDesc = when {
                     zArg == null -> "none (uncompressed)"
                     options.legacyCompress -> "$zArg, -Elegacy-compress"
                     else -> zArg
                 }
-                log("[4/5] Melakukan repack EROFS ($modeDesc)")
+                if (info.fs == "ext4") {
+                    log("[4/5] Mengonversi ext4 -> EROFS ($modeDesc)")
+                    log("  WARNING: output berformat EROFS — hanya gunakan pada kernel/fstab yang mendukung EROFS.")
+                } else {
+                    log("[4/5] Melakukan repack EROFS ($modeDesc)")
+                }
+                val fallbackUuid = if (stockExt4 != null && stockExt4.uuid != "00000000-0000-0000-0000-000000000000") {
+                    stockExt4.uuid
+                } else {
+                    UUID.randomUUID().toString()
+                }
                 val mkfsArgs = ErofsInspector.buildStockSafeArgs(
                     stock = stockErofs,
                     compression = options.erofsCompression,
                     zArg = zArg,
                     legacyCompress = options.legacyCompress,
                     timestamp = options.timestamp,
-                    fallbackUuid = UUID.randomUUID().toString(),
+                    fallbackUuid = fallbackUuid,
                     fsConfig = layout.fsConfig,
                     fileContexts = layout.fileContexts,
                     outRaw = outRaw,
@@ -231,9 +243,10 @@ class R54Patcher(private val context: Context) {
                 } else if (repackedErofs != null) {
                     for (line in ErofsInspector.format("repacked", repackedErofs)) log(line)
                 }
+                outputFormat = if (info.fs == "ext4") "ext4→erofs" else "erofs"
             } else {
-                log("[4/5] Melakukan repack ext4 (mke2fs + e2fsdroid)")
-                Ext4Support.repack(
+                log("[4/5] Melakukan repack ext4 (${options.ext4Mode.label})")
+                outputFormat = Ext4Support.repack(
                     stock = stockExt4,
                     vendorRoot = layout.vendorRoot,
                     fsConfig = layout.fsConfig,
@@ -242,14 +255,17 @@ class R54Patcher(private val context: Context) {
                     outRaw = outRaw,
                     timestamp = options.timestamp,
                     fallbackUuid = UUID.randomUUID().toString(),
+                    mode = options.ext4Mode,
                     runTool = { bin, args, env, l -> runTool(bin, args, l, env) },
                     log = log,
                 )
-                val repackedExt4 = Ext4Support.readSuperblock(outRaw)
-                if (stockExt4 != null && repackedExt4 != null) {
-                    Ext4Support.compare(stockExt4, repackedExt4, log)
-                } else if (repackedExt4 != null) {
-                    for (line in Ext4Support.formatSuperblock("repacked", repackedExt4)) log(line)
+                if (options.ext4Mode != Ext4CompressionMode.SPARSE) {
+                    val repackedExt4 = Ext4Support.readSuperblock(outRaw)
+                    if (stockExt4 != null && repackedExt4 != null) {
+                        Ext4Support.compare(stockExt4, repackedExt4, log)
+                    } else if (repackedExt4 != null) {
+                        for (line in Ext4Support.formatSuperblock("repacked", repackedExt4)) log(line)
+                    }
                 }
             }
 
@@ -258,6 +274,7 @@ class R54Patcher(private val context: Context) {
 
             PatchResult(
                 inputFs = info.fs,
+                outputFormat = outputFormat,
                 inputWasSparse = info.isSparse,
                 inputSize = info.size,
                 outputSize = outRaw.length(),
