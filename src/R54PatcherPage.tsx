@@ -88,6 +88,7 @@ interface R54PatchDoneResult {
   inputSize: number;
   outputSize: number;
   targetRevision: string;
+  gpuSpoof?: GpuSpoofOption;
   overlaidCount: number;
   missingCount: number;
   verifiedCount: number;
@@ -96,6 +97,25 @@ interface R54PatchDoneResult {
 }
 
 type FileFilter = "all" | "added" | "modified";
+type GpuSpoofOption = "default" | "g720" | "g925";
+
+const GPU_SPOOF_OPTIONS: Array<{ id: GpuSpoofOption; label: string; desc: string }> = [
+  {
+    id: "default",
+    label: "Mali-G57 MC2 (Default)",
+    desc: "Tanpa spoof — memakai nama GPU bawaan Mali-G57 MC2 (libGLES_mali.so r54p1).",
+  },
+  {
+    id: "g720",
+    label: "Mali-G720 MC8",
+    desc: "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G720 MC8.",
+  },
+  {
+    id: "g925",
+    label: "Mali-G925-Immortalis MC12",
+    desc: "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G925-Immortalis MC12.",
+  },
+];
 
 export default function R54PatcherPage() {
   const [inputFile, setInputFile] = useState<File | null>(null);
@@ -106,6 +126,7 @@ export default function R54PatcherPage() {
   const [applyEglYuvProps, setApplyEglYuvProps] = useState(true);
   const [enforceStockMaliProps, setEnforceStockMaliProps] = useState(false);
   const [verifyChecksums, setVerifyChecksums] = useState(true);
+  const [gpuSpoof, setGpuSpoof] = useState<GpuSpoofOption>("default");
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
@@ -235,6 +256,7 @@ export default function R54PatcherPage() {
     form.append("applyEglYuvProps", String(applyEglYuvProps));
     form.append("enforceStockMaliProps", String(enforceStockMaliProps));
     form.append("verifyChecksums", String(verifyChecksums));
+    form.append("gpuSpoof", gpuSpoof);
     if (utcTrim) {
       form.append("timestamp", utcTrim);
     }
@@ -494,6 +516,32 @@ export default function R54PatcherPage() {
               </span>
             </span>
           </label>
+
+          <div className="flex flex-col gap-1.5 pt-2 border-t border-border">
+            <span className="text-sm font-semibold">
+              Spoof GPU (<code className="font-mono text-[13px]">libGLES_mali.so</code>)
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {GPU_SPOOF_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setGpuSpoof(opt.id)}
+                  className={`px-3 py-1.5 rounded-md border text-xs transition-colors cursor-pointer disabled:opacity-50 ${
+                    gpuSpoof === opt.id
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-xs text-muted">
+              {GPU_SPOOF_OPTIONS.find((opt) => opt.id === gpuSpoof)?.desc}
+            </span>
+          </div>
         </div>
       </section>
 
@@ -865,6 +913,9 @@ export default function R54PatcherPage() {
                 {doneState.result.inputWasSparse ? " (sparse)" : " (raw)"} ·{" "}
                 {doneState.result.overlaidCount} lib64 · {doneState.result.seLinuxRulesAdded}{" "}
                 SELinux · {doneState.result.propsMerged} prop
+                {doneState.result.gpuSpoof && doneState.result.gpuSpoof !== "default"
+                  ? ` · spoof ${doneState.result.gpuSpoof.toUpperCase()}`
+                  : ""}
               </div>
             </div>
             <a

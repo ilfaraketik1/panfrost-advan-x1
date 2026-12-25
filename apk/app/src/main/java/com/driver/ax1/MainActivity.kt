@@ -221,6 +221,7 @@ private fun PatcherScreen(
     var applySelinuxRules by remember { mutableStateOf(true) }
     var verifyChecksums by remember { mutableStateOf(true) }
     var enforceStockMaliProps by remember { mutableStateOf(false) }
+    var r54GpuSpoof by remember { mutableStateOf(R54Patcher.GpuSpoof.DEFAULT) }
 
     // OC Panel (vendor_boot) state
     var ocInputUri by remember { mutableStateOf<Uri?>(null) }
@@ -1062,6 +1063,35 @@ private fun PatcherScreen(
                             enabled = !busy,
                             onCheckedChange = { enforceStockMaliProps = it },
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Text(
+                            text = "Spoof GPU (libGLES_mali.so r54p1)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            R54Patcher.GpuSpoof.entries.forEach { spoof ->
+                                FilterChip(
+                                    selected = r54GpuSpoof == spoof,
+                                    enabled = !busy,
+                                    onClick = { r54GpuSpoof = spoof },
+                                    label = { Text(spoof.label, style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                )
+                            }
+                        }
+                        Text(
+                            text = r54GpuSpoof.desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -1333,6 +1363,7 @@ private fun PatcherScreen(
                                         applyEglYuvProps = applyEglYuvProps,
                                         verifyChecksums = verifyChecksums,
                                         enforceStockMaliProps = enforceStockMaliProps,
+                                        gpuSpoof = r54GpuSpoof,
                                         ext4Mode = ext4Mode,
                                     )
                                     R54Patcher(context).run(inUri, targetOutput, opts) { line ->

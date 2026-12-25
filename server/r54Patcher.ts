@@ -50,6 +50,56 @@ const R54_MODIFIED_FILES = new Set([
   "lib64/libgpud.so",
 ]);
 
+export const R54_GPU_SPOOFS = ["default", "g720", "g925"] as const;
+export type R54GpuSpoof = (typeof R54_GPU_SPOOFS)[number];
+
+const MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so";
+const MALI_DRIVER_EXPECTED_SIZE = 51382617;
+
+interface BinaryPatchChunk {
+  offset: number;
+  oldHex: string;
+  newHex: string;
+}
+
+const MALI_SPOOF_PATCHES: Record<
+  Exclude<R54GpuSpoof, "default">,
+  { label: string; sha256: string; chunks: BinaryPatchChunk[] }
+> = {
+  g720: {
+    label: "Mali-G720 MC8",
+    sha256: "29b82be9e8ce07abf19df68eda48fdca5bf897f6e78cffae8de9662eedff84e3",
+    chunks: [
+      { offset: 0x00000098, oldHex: "f449", newHex: "0e4a" },
+      { offset: 0x000000a0, oldHex: "f449", newHex: "0e4a" },
+      {
+        offset: 0x008c4a00,
+        oldHex: "00000000000000000000000000",
+        newHex: "4d616c692d47373230204d4338",
+      },
+      { offset: 0x01ee56d8, oldHex: "2212", newHex: "e24e" },
+      { offset: 0x01ee56db, oldHex: "b0", newHex: "f0" },
+      { offset: 0x01ee56dd, oldHex: "7412", newHex: "0028" },
+    ],
+  },
+  g925: {
+    label: "Mali-G925-Immortalis MC12",
+    sha256: "2d6c290f4b1dde1a30f44a31b88d91611c8a4840136914f4301c19518875c0c2",
+    chunks: [
+      { offset: 0x00000098, oldHex: "f449", newHex: "1b4a" },
+      { offset: 0x000000a0, oldHex: "f449", newHex: "1b4a" },
+      {
+        offset: 0x008c4a00,
+        oldHex: "0000000000000000000000000000000000000000000000000000",
+        newHex: "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
+      },
+      { offset: 0x01ee56d8, oldHex: "2212", newHex: "e24e" },
+      { offset: 0x01ee56db, oldHex: "b0", newHex: "f0" },
+      { offset: 0x01ee56dd, oldHex: "7412", newHex: "0028" },
+    ],
+  },
+};
+
 const STOCK_MALI_PROPS: Array<[string, string]> = [
   ["ro.hardware.egl", "meow"],
   ["ro.hardware.vulkan", "mali"],
@@ -77,6 +127,7 @@ export interface R54PackOptions {
   applyEglYuvProps: boolean;
   enforceStockMaliProps: boolean;
   verifyChecksums: boolean;
+  gpuSpoof?: R54GpuSpoof;
 }
 
 export interface R54PatchResult {
@@ -88,6 +139,7 @@ export interface R54PatchResult {
   inputSize: number;
   outputSize: number;
   targetRevision: string;
+  gpuSpoof: R54GpuSpoof;
   overlaidCount: number;
   missingCount: number;
   verifiedCount: number;
@@ -138,6 +190,49 @@ export function parseFileContextsAdd(text: string): string[] {
 async function sha256File(filePath: string): Promise<string> {
   const buf = await fsp.readFile(filePath);
   return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+async function applyGpuSpoof(
+  targetPath: string,
+  spoof: R54GpuSpoof,
+  log: LogFn,
+): Promise<void> {
+  if (spoof === "default") return;
+  const spec = MALI_SPOOF_PATCHES[spoof];
+  const st = await fsp.stat(targetPath);
+  if (st.size !== MALI_DRIVER_EXPECTED_SIZE) {
+    throw new PatchError(
+      `Ukuran libGLES_mali.so tidak sesuai untuk spoof ${spec.label} (dapat ${st.size} byte, diharapkan ${MALI_DRIVER_EXPECTED_SIZE} byte).`,
+    );
+  }
+
+  const fh = await fsp.open(targetPath, "r+");
+  try {
+    for (const chunk of spec.chunks) {
+      const expectedOld = Buffer.from(chunk.oldHex, "hex");
+      const actualOld = Buffer.alloc(expectedOld.length);
+      await fh.read(actualOld, 0, expectedOld.length, chunk.offset);
+      if (!actualOld.equals(expectedOld)) {
+        throw new PatchError(
+          `Signature libGLES_mali.so tidak cocok di offset 0x${chunk.offset.toString(16)} untuk spoof ${spec.label}. Pastikan memakai payload r54p1 bawaan.`,
+        );
+      }
+    }
+    for (const chunk of spec.chunks) {
+      const newBytes = Buffer.from(chunk.newHex, "hex");
+      await fh.write(newBytes, 0, newBytes.length, chunk.offset);
+    }
+  } finally {
+    await fh.close();
+  }
+
+  const actualSha = await sha256File(targetPath);
+  if (actualSha !== spec.sha256) {
+    throw new PatchError(
+      `Verifikasi SHA-256 pasca-spoof ${spec.label} gagal: diharapkan ${spec.sha256.slice(0, 12)}, got ${actualSha.slice(0, 12)}.`,
+    );
+  }
+  log(`  spoof applied: ${spec.label} (SHA-256 ${actualSha.slice(0, 12)}... OK)`);
 }
 
 async function appendFileContextsRules(
@@ -487,9 +582,10 @@ export async function patchR54Image(params: {
   const info = await detectImage(inputPath);
   log("target: Advan X1 (MT6789 / Mali-G57 MC2 r0p1 0x9093)");
   log(`payload: Mali-G57 r54p1 (${R54_REPO_URL} @ ${R54_RELEASE_TAG})`);
+  const gpuSpoof: R54GpuSpoof = pack.gpuSpoof ?? "default";
   log(`manifest entries: ${entries.length} library arm64-v8a`);
   log(
-    `options: applySelinuxRules=${pack.applySelinuxRules}, applyEglYuvProps=${pack.applyEglYuvProps}, enforceStockMaliProps=${pack.enforceStockMaliProps}, verifyChecksums=${pack.verifyChecksums}`,
+    `options: applySelinuxRules=${pack.applySelinuxRules}, applyEglYuvProps=${pack.applyEglYuvProps}, enforceStockMaliProps=${pack.enforceStockMaliProps}, verifyChecksums=${pack.verifyChecksums}, gpuSpoof=${gpuSpoof}`,
   );
   log(`input: ${inputName}`);
   log(`  size: ${info.size.toLocaleString()} bytes`);
@@ -634,6 +730,9 @@ export async function patchR54Image(params: {
       const st = await fsp.stat(src);
       const tag = entry.change === "added" ? " [NEW]" : entry.change === "modified" ? " [MOD]" : "";
       log(`  overlay${tag}: ${entry.relPath} (${st.size.toLocaleString()} bytes)`);
+      if (entry.relPath === MALI_DRIVER_REL && gpuSpoof !== "default") {
+        await applyGpuSpoof(dst, gpuSpoof, log);
+      }
       copied.push(entry.relPath);
     }
 
@@ -763,6 +862,7 @@ export async function patchR54Image(params: {
       inputSize: info.size,
       outputSize: outStat.size,
       targetRevision: "r54p1",
+      gpuSpoof,
       overlaidCount: copied.length,
       missingCount: missing.length,
       verifiedCount,

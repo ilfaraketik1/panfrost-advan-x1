@@ -7,6 +7,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -21,6 +22,24 @@ import java.util.UUID
  */
 class R54Patcher(private val context: Context) {
 
+    enum class GpuSpoof(val id: String, val label: String, val desc: String) {
+        DEFAULT(
+            "default",
+            "Mali-G57 MC2 (Default)",
+            "Tanpa spoof — memakai nama GPU bawaan Mali-G57 MC2 (libGLES_mali.so r54p1).",
+        ),
+        G720(
+            "g720",
+            "Mali-G720 MC8",
+            "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G720 MC8.",
+        ),
+        G925(
+            "g925",
+            "Mali-G925-Immortalis MC12",
+            "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G925-Immortalis MC12.",
+        ),
+    }
+
     data class Options(
         val erofsCompression: String = "lz4",
         val erofsLevel: Int? = null,
@@ -30,6 +49,7 @@ class R54Patcher(private val context: Context) {
         val applyEglYuvProps: Boolean = true,
         val verifyChecksums: Boolean = true,
         val enforceStockMaliProps: Boolean = false,
+        val gpuSpoof: GpuSpoof = GpuSpoof.DEFAULT,
         val ext4Mode: Ext4CompressionMode = Ext4CompressionMode.COMPACT,
     ) {
         fun erofsCompressArg(): String? {
@@ -85,6 +105,7 @@ class R54Patcher(private val context: Context) {
             log("target: Advan X1 (MT6789 / Mali-G57 MC2 r0p1 0x9093)")
             log("payload: Mali-G57 r54p1 (ilfaraketik1/advan-x1-payload-r54)")
             log("manifest entries: ${entries.size} library arm64-v8a")
+            log("spoof GPU: ${options.gpuSpoof.id} (${options.gpuSpoof.label})")
             log("ukuran input: ${info.size} byte | sparse: ${info.isSparse} | fs: ${info.fs}")
 
             if (info.isSparse) {
@@ -157,6 +178,9 @@ class R54Patcher(private val context: Context) {
                     else -> ""
                 }
                 log("  overlay$badge: ${entry.relPath} (${src.length()} byte)")
+                if (entry.relPath == MALI_DRIVER_REL && options.gpuSpoof != GpuSpoof.DEFAULT) {
+                    applyGpuSpoof(dst, options.gpuSpoof, log)
+                }
                 copied.add(entry.relPath)
             }
 
@@ -350,6 +374,77 @@ class R54Patcher(private val context: Context) {
             if (key.isNotEmpty()) out.add(key to value)
         }
         return out
+    }
+
+    private data class BinaryPatchChunk(
+        val offset: Long,
+        val oldHex: String,
+        val newHex: String,
+    )
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        return out
+    }
+
+    private suspend fun applyGpuSpoof(
+        target: File,
+        spoof: GpuSpoof,
+        log: suspend (String) -> Unit,
+    ) {
+        val chunks: List<BinaryPatchChunk>
+        val expectedSha256: String
+        when (spoof) {
+            GpuSpoof.DEFAULT -> return
+            GpuSpoof.G720 -> {
+                chunks = MALI_SPOOF_G720_CHUNKS
+                expectedSha256 = MALI_SPOOF_G720_SHA256
+            }
+            GpuSpoof.G925 -> {
+                chunks = MALI_SPOOF_G925_CHUNKS
+                expectedSha256 = MALI_SPOOF_G925_SHA256
+            }
+        }
+
+        if (target.length() != MALI_DRIVER_EXPECTED_SIZE) {
+            throw PatchException(
+                "Ukuran libGLES_mali.so tidak sesuai untuk spoof ${spoof.label} " +
+                    "(dapat ${target.length()} byte, diharapkan $MALI_DRIVER_EXPECTED_SIZE byte).",
+            )
+        }
+
+        RandomAccessFile(target, "rw").use { raf ->
+            // Verifikasi seluruh byte asli terlebih dahulu agar tidak pernah merusak versi driver berbeda.
+            for (chunk in chunks) {
+                val expectedOld = hexToBytes(chunk.oldHex)
+                val actualOld = ByteArray(expectedOld.size)
+                raf.seek(chunk.offset)
+                raf.readFully(actualOld)
+                if (!actualOld.contentEquals(expectedOld)) {
+                    throw PatchException(
+                        "Signature libGLES_mali.so tidak cocok di offset 0x${chunk.offset.toString(16)} " +
+                            "untuk spoof ${spoof.label}. Pastikan memakai payload r54p1 bawaan.",
+                    )
+                }
+            }
+            for (chunk in chunks) {
+                val newBytes = hexToBytes(chunk.newHex)
+                raf.seek(chunk.offset)
+                raf.write(newBytes)
+            }
+        }
+
+        val actualSha = sha256File(target)
+        if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
+            throw PatchException(
+                "Verifikasi SHA-256 pasca-spoof ${spoof.label} gagal: " +
+                    "diharapkan ${expectedSha256.take(12)}, dapat ${actualSha.take(12)}",
+            )
+        }
+        log("  spoof applied: ${spoof.label} (SHA-256 ${actualSha.take(12)}... OK)")
     }
 
     private fun sha256File(file: File): String {
@@ -657,6 +752,35 @@ class R54Patcher(private val context: Context) {
         private val MODIFIED_FILES = setOf(
             "lib64/egl/mt6789/libGLES_mali.so",
             "lib64/libgpud.so",
+        )
+
+        private const val MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so"
+        private const val MALI_DRIVER_EXPECTED_SIZE = 51382617L
+        private const val MALI_SPOOF_G720_SHA256 =
+            "29b82be9e8ce07abf19df68eda48fdca5bf897f6e78cffae8de9662eedff84e3"
+        private const val MALI_SPOOF_G925_SHA256 =
+            "2d6c290f4b1dde1a30f44a31b88d91611c8a4840136914f4301c19518875c0c2"
+
+        private val MALI_SPOOF_G720_CHUNKS = listOf(
+            BinaryPatchChunk(0x00000098L, "f449", "0e4a"),
+            BinaryPatchChunk(0x000000a0L, "f449", "0e4a"),
+            BinaryPatchChunk(0x008c4a00L, "00000000000000000000000000", "4d616c692d47373230204d4338"),
+            BinaryPatchChunk(0x01ee56d8L, "2212", "e24e"),
+            BinaryPatchChunk(0x01ee56dbL, "b0", "f0"),
+            BinaryPatchChunk(0x01ee56ddL, "7412", "0028"),
+        )
+
+        private val MALI_SPOOF_G925_CHUNKS = listOf(
+            BinaryPatchChunk(0x00000098L, "f449", "1b4a"),
+            BinaryPatchChunk(0x000000a0L, "f449", "1b4a"),
+            BinaryPatchChunk(
+                0x008c4a00L,
+                "0000000000000000000000000000000000000000000000000000",
+                "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
+            ),
+            BinaryPatchChunk(0x01ee56d8L, "2212", "e24e"),
+            BinaryPatchChunk(0x01ee56dbL, "b0", "f0"),
+            BinaryPatchChunk(0x01ee56ddL, "7412", "0028"),
         )
 
         private val STOCK_MALI_PROPS = listOf(

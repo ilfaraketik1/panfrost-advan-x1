@@ -16,6 +16,8 @@ import {
   type PackOptions,
 } from "./server/patcher.ts";
 import {
+  R54_GPU_SPOOFS,
+  type R54GpuSpoof,
   type R54PackOptions,
   getR54PayloadStatus,
   patchR54Image,
@@ -300,6 +302,13 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
   await fsp.mkdir(jobDir, { recursive: true });
   const outputPath = path.join(jobDir, outputName);
 
+  const gpuSpoofRaw = String(req.body?.gpuSpoof ?? "default").trim();
+  if (!R54_GPU_SPOOFS.includes(gpuSpoofRaw as R54GpuSpoof)) {
+    await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });
+    res.status(400).json({ error: `Invalid GPU spoof option: ${gpuSpoofRaw}` });
+    return;
+  }
+
   const compression = compressionRaw as ErofsCompressor;
   const erofsLevel =
     compression === "none" || compression === "lz4" || levelRaw === 0 ? null : levelRaw;
@@ -312,6 +321,7 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
     applyEglYuvProps: parseBool(req.body?.applyEglYuvProps, true),
     enforceStockMaliProps: parseBool(req.body?.enforceStockMaliProps, false),
     verifyChecksums: parseBool(req.body?.verifyChecksums, true),
+    gpuSpoof: gpuSpoofRaw as R54GpuSpoof,
   };
 
   res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
@@ -354,6 +364,7 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
         inputSize: result.inputSize,
         outputSize: result.outputSize,
         targetRevision: result.targetRevision,
+        gpuSpoof: result.gpuSpoof,
         overlaidCount: result.overlaidCount,
         missingCount: result.missingCount,
         verifiedCount: result.verifiedCount,
