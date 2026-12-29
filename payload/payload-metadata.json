@@ -9,7 +9,8 @@
   "mapper": "HIDL Mapper 4.0",
   "selinux_context": "u:object_r:same_process_hal_file:s0",
   "vendor_mount": "erofs read-only (systemless overlay required)",
+  "overlay_included": true,
   "tag": "advan-x1-latest",
-  "source_run_id": "51108866107",
+  "source_run_id": "52435014052",
   "repository": "ilfaraketik1/mesa-advan-x1"
 }

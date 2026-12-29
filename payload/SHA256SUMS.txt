@@ -1,1 +1,2 @@
-c89cdb5578deab3ef1032daec2996030368565234f52f0fd65de175901e813a3  mesa-advan-x1.zip
+2ff98271350a0e7d243e6e560a98792d88d9bcad44e5dbe022708e1c2d06be07  mesa-advan-x1.zip
+db267aaca565c8fd847b45269ed01647ada8b71e09e1a09f3f86d2daa8298fef  mesa-advan-x1-overlay.zip
