@@ -67,7 +67,7 @@ jobs:
           curl -fsSL -o "${TMP_DIR}/SHA256SUMS.txt" "${BASE_URL}/SHA256SUMS.txt"
           curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
 
-          (cd "${TMP_DIR}" && sha256sum -c SHA256SUMS.txt)
+          (cd "${TMP_DIR}" && tr -d '\r' < SHA256SUMS.txt | grep -E '^[a-fA-F0-9]{64}[[:space:]]+\*?mesa-advan-x1\.zip$' | sha256sum -c -)
 
           rm -rf payload/vendor
           mkdir -p payload/vendor
