@@ -90,14 +90,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
 import com.splash.logo.codec.FitMode
 import com.splash.logo.codec.ImageSpec
 import com.splash.logo.codec.LogoEntryMeta
 import com.splash.logo.codec.PixelFormat
+import com.splash.logo.root.RootLogoManager
 import com.splash.logo.ui.GalleryFilter
 import com.splash.logo.ui.LogoEditorViewModel
 import com.splash.logo.ui.PendingReplaceTarget
 import com.splash.logo.ui.UiEvent
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 private fun formatLogoBytes(bytes: Long): String {
@@ -113,6 +121,9 @@ fun Ax1LogoEditorScreen(
     onBusyChanged: (Boolean) -> Unit = {},
     viewModel: LogoEditorViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val rootManager = remember(context) { RootLogoManager(context.applicationContext) }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val logs = remember { mutableStateListOf<String>() }
     val scrollState = rememberScrollState()
@@ -121,9 +132,12 @@ fun Ax1LogoEditorScreen(
     var replaceSourceTarget by remember { mutableStateOf<Int?>(null) }
     var flashAllSlots by remember { mutableStateOf(false) }
     var showSmallAssetsInfo by remember { mutableStateOf(false) }
+    var showHiddenSmall by remember { mutableStateOf(false) }
+    var entryQuery by remember { mutableStateOf("") }
+    var directFlashBusy by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.isBusy) {
-        onBusyChanged(state.isBusy)
+    LaunchedEffect(state.isBusy, directFlashBusy) {
+        onBusyChanged(state.isBusy || directFlashBusy)
     }
 
     LaunchedEffect(logs.size) {
@@ -236,11 +250,20 @@ fun Ax1LogoEditorScreen(
     }
 
     val container = state.container
-    val filteredEntries = remember(state.editableEntries, state.selectedFilter) {
-        when (state.selectedFilter) {
-            GalleryFilter.ALL -> state.editableEntries
-            GalleryFilter.MODIFIED -> state.editableEntries.filter { it.isModified }
-            GalleryFilter.UNRESOLVED -> state.editableEntries.filter { it.spec == null }
+    val baseEntries = remember(container, state.editableEntries, showHiddenSmall) {
+        if (showHiddenSmall && container != null) container.entries else state.editableEntries
+    }
+    val filteredEntries = remember(baseEntries, state.selectedFilter, entryQuery) {
+        val byFilter = when (state.selectedFilter) {
+            GalleryFilter.ALL -> baseEntries
+            GalleryFilter.MODIFIED -> baseEntries.filter { it.isModified }
+            GalleryFilter.UNRESOLVED -> baseEntries.filter { it.spec == null }
+        }
+        val q = entryQuery.trim().removePrefix("#")
+        if (q.isEmpty()) byFilter
+        else byFilter.filter { entry ->
+            entry.index.toString().contains(q) ||
+                (entry.spec?.let { "${it.width}x${it.height} ${it.pixelFormat.shortLabel}".contains(q, ignoreCase = true) } == true)
         }
     }
 
@@ -535,11 +558,67 @@ fun Ax1LogoEditorScreen(
                                                 viewModel.prepareFlashFile(targets)
                                                 pickFlashFileLauncher.launch(arrayOf("*/*"))
                                             },
-                                            enabled = !state.isBusy,
+                                            enabled = !state.isBusy && !directFlashBusy,
                                         ) {
                                             Icon(Icons.Rounded.FlashOn, null, Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(if (flashAllSlots && rootEnv.partitions.size > 1) "Flash Semua Slot" else "Flash File")
+                                            Text(if (flashAllSlots && rootEnv.partitions.size > 1) "Flash File (Semua)" else "Flash File")
+                                        }
+                                        val verifiedBuild = state.lastBuildOutput
+                                        if (verifiedBuild != null) {
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    directFlashBusy = true
+                                                    logs.add("Menulis hasil build (${formatLogoBytes(verifiedBuild.bytes.size.toLong())}) ke partisi root…")
+                                                    scope.launch {
+                                                        runCatching {
+                                                            if (flashAllSlots && rootEnv.partitions.size > 1) {
+                                                                rootManager.flashBothSlotsAndVerify(
+                                                                    slotA = rootEnv.partitions[0],
+                                                                    slotB = rootEnv.partitions[1],
+                                                                    newLogoBytes = verifiedBuild.bytes,
+                                                                    expectedSha256 = verifiedBuild.sha256,
+                                                                )
+                                                            } else {
+                                                                rootManager.flashWithAutoBackupAndVerify(
+                                                                    target = selectedPart,
+                                                                    newLogoBytes = verifiedBuild.bytes,
+                                                                    expectedSha256 = verifiedBuild.sha256,
+                                                                    createBackup = true,
+                                                                )
+                                                            }
+                                                        }.onSuccess { res ->
+                                                            logs.add(
+                                                                if (res.verified) {
+                                                                    "OK: Flash terverifikasi di ${res.partitionPath} (SHA-256 ${res.actualSha256.take(12)}…)"
+                                                                } else {
+                                                                    "ERROR: SHA-256 tidak cocok (exp ${res.expectedSha256.take(12)} vs act ${res.actualSha256.take(12)})"
+                                                                },
+                                                            )
+                                                            viewModel.refreshRootEnvironment()
+                                                            if (res.verified) {
+                                                                viewModel.requestRebootDialog("Flash logo.img berhasil diverifikasi. Reboot perangkat sekarang?")
+                                                            }
+                                                        }.onFailure { err ->
+                                                            logs.add("ERROR flash build: ${err.message}")
+                                                        }
+                                                        directFlashBusy = false
+                                                    }
+                                                },
+                                                enabled = !state.isBusy && !directFlashBusy,
+                                            ) {
+                                                Icon(Icons.Rounded.FlashOn, null, Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(if (directFlashBusy) "Flashing…" else "Flash Hasil Build")
+                                            }
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.requestRebootDialog("Reboot perangkat sekarang?") },
+                                            enabled = !state.isBusy && !directFlashBusy,
+                                        ) {
+                                            Icon(Icons.Rounded.RestartAlt, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Reboot")
                                         }
                                     }
                                 }
@@ -723,16 +802,16 @@ fun Ax1LogoEditorScreen(
         }
 
         if (container != null) {
-            // Gallery filter chips
+            // Gallery filter chips + hidden assets toggle + revert all
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 GalleryFilter.entries.forEach { filter ->
                     val label = when (filter) {
-                        GalleryFilter.ALL -> "Semua (${state.editableEntries.size})"
-                        GalleryFilter.MODIFIED -> "Diubah (${state.modifiedCount})"
-                        GalleryFilter.UNRESOLVED -> "Perlu Ukuran (${state.unresolvedCount})"
+                        GalleryFilter.ALL -> "Semua (${baseEntries.size})"
+                        GalleryFilter.MODIFIED -> "Diubah (${baseEntries.count { it.isModified }})"
+                        GalleryFilter.UNRESOLVED -> "Perlu Ukuran (${baseEntries.count { it.spec == null }})"
                     }
                     FilterChip(
                         selected = state.selectedFilter == filter,
@@ -744,6 +823,44 @@ fun Ax1LogoEditorScreen(
                         ),
                     )
                 }
+                if (state.hiddenSmallAssetCount > 0) {
+                    FilterChip(
+                        selected = showHiddenSmall,
+                        onClick = { showHiddenSmall = !showHiddenSmall },
+                        label = { Text("Aset Kecil (${state.hiddenSmallAssetCount})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                    )
+                }
+                if (state.modifiedCount > 0) {
+                    TextButton(
+                        onClick = {
+                            state.container?.entries?.filter { it.isModified }?.forEach { modified ->
+                                viewModel.revertEntry(modified.index)
+                            }
+                            logs.add("Semua perubahan logo dikembalikan ke asli.")
+                        },
+                        enabled = !state.isBusy,
+                    ) {
+                        Icon(Icons.Rounded.Restore, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Revert Semua")
+                    }
+                }
+            }
+
+            if (baseEntries.size > 6) {
+                OutlinedTextField(
+                    value = entryQuery,
+                    onValueChange = { entryQuery = it },
+                    placeholder = { Text("Cari indeks (#0), resolusi (1080x2400), atau format (BGRA)") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
 
             // Image entries list
@@ -930,10 +1047,18 @@ fun Ax1LogoEditorScreen(
     // Full-featured Inspector modal with pinch-to-zoom, pan, double-tap reset, PNG export, revert, manual spec
     val inspected = state.inspectedEntry
     if (inspected != null) {
+        val navList = filteredEntries.ifEmpty { baseEntries }
+        val navPos = navList.indexOfFirst { it.index == inspected.index }
+        val prevIdx = if (navPos > 0) navList[navPos - 1].index else null
+        val nextIdx = if (navPos >= 0 && navPos < navList.lastIndex) navList[navPos + 1].index else null
         LogoInspectorDialog(
             entry = inspected,
             preview = state.inspectedFullBitmap ?: state.thumbnails[inspected.index],
             candidates = state.inspectedCandidates,
+            hasPrev = prevIdx != null,
+            hasNext = nextIdx != null,
+            onPrev = { prevIdx?.let { viewModel.openInspector(it) } },
+            onNext = { nextIdx?.let { viewModel.openInspector(it) } },
             onDismiss = { viewModel.closeInspector() },
             onLoadFullRes = { viewModel.ensureFullResolutionPreview() },
             onSavePng = { viewModel.saveExtractedImage() },
@@ -1090,6 +1215,10 @@ private fun LogoInspectorDialog(
     entry: LogoEntryMeta,
     preview: Bitmap?,
     candidates: List<ImageSpec>,
+    hasPrev: Boolean,
+    hasNext: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
     onDismiss: () -> Unit,
     onLoadFullRes: () -> Unit,
     onSavePng: () -> Unit,
@@ -1116,16 +1245,24 @@ private fun LogoInspectorDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Inspeksi Logo #${entry.index}")
-                if (entry.spec != null) {
-                    IconButton(
-                        onClick = {
-                            onLoadFullRes()
-                            scale = if (scale > 1.05f) 1f else 2f
-                            if (scale == 1f) offset = Offset.Zero
-                        },
-                    ) {
-                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom full resolution")
+                Text("Logo #${entry.index}")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onPrev, enabled = hasPrev) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "Sebelumnya")
+                    }
+                    IconButton(onClick = onNext, enabled = hasNext) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Berikutnya")
+                    }
+                    if (entry.spec != null) {
+                        IconButton(
+                            onClick = {
+                                onLoadFullRes()
+                                scale = if (scale > 1.05f) 1f else 2f
+                                if (scale == 1f) offset = Offset.Zero
+                            },
+                        ) {
+                            Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom full resolution")
+                        }
                     }
                 }
             }

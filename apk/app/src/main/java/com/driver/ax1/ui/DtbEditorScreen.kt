@@ -74,10 +74,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import com.dtb.editor.fdt.cpu.ClusterConfig
 import com.dtb.editor.fdt.cpu.CpuCoreDetail
+import com.dtb.editor.fdt.diff.DiffType
+import com.dtb.editor.fdt.diff.DtsDiffEngine
+import com.dtb.editor.fdt.diff.TreeComparator
 import com.dtb.editor.fdt.parser.DtsFormatter
 import com.dtb.editor.fdt.parser.DtsParser
+import com.dtb.editor.fdt.parser.DtsSyntaxAligner
 import com.dtb.editor.viewmodel.AppTab
 import com.dtb.editor.viewmodel.DtbViewModel
 import kotlinx.coroutines.flow.collectLatest
@@ -151,9 +157,12 @@ fun Ax1DtbEditorScreen(
     var showDiffPreview by remember { mutableStateOf(false) }
     var slotMenuCluster by remember { mutableStateOf<Int?>(null) }
 
-    // DTS Editor state
+    // DTS Editor & Diff state
     var dtsDraft by remember { mutableStateOf("") }
     var dtsSearchQuery by remember { mutableStateOf("") }
+    var dtsReplaceText by remember { mutableStateOf("") }
+    var showDiffTab by remember { mutableStateOf(false) }
+    var dtsValidationMsg by remember { mutableStateOf<String?>(null) }
 
     // Root Flasher state
     var showRootFlashDialog by remember { mutableStateOf(false) }
@@ -412,7 +421,7 @@ fun Ax1DtbEditorScreen(
                 }
             }
 
-            // Inline M3 segmented switcher (CPU Cluster / DTS Source)
+            // Inline M3 segmented switcher (CPU Cluster / DTS Source / Diff)
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainer,
                 shape = MaterialTheme.shapes.medium,
@@ -424,25 +433,145 @@ fun Ax1DtbEditorScreen(
                 ) {
                     DtbSubTab(
                         label = "CPU Cluster",
-                        selected = activeTab == AppTab.CPU,
+                        selected = !showDiffTab && activeTab == AppTab.CPU,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            if (activeTab == AppTab.DTS && dtsDraft != open.currentDtsText) {
+                            if (!showDiffTab && activeTab == AppTab.DTS && dtsDraft != open.currentDtsText) {
                                 viewModel.commitLiveDtsText(dtsDraft)
                             }
+                            showDiffTab = false
                             viewModel.selectTab(AppTab.CPU)
                         },
                     )
                     DtbSubTab(
                         label = "DTS Source",
-                        selected = activeTab == AppTab.DTS,
+                        selected = !showDiffTab && activeTab == AppTab.DTS,
                         modifier = Modifier.weight(1f),
-                        onClick = { viewModel.selectTab(AppTab.DTS) },
+                        onClick = {
+                            showDiffTab = false
+                            viewModel.selectTab(AppTab.DTS)
+                        },
+                    )
+                    DtbSubTab(
+                        label = "Diff",
+                        selected = showDiffTab,
+                        modifier = Modifier.weight(0.8f),
+                        onClick = {
+                            if (activeTab == AppTab.DTS && dtsDraft != open.currentDtsText) {
+                                viewModel.commitLiveDtsText(dtsDraft)
+                            }
+                            showDiffTab = true
+                        },
                     )
                 }
             }
 
-            if (activeTab == AppTab.CPU) {
+            if (showDiffTab) {
+                val diffEngine = remember { DtsDiffEngine() }
+                val lineDiffs = remember(open.originalDtsText, dtsDraft) {
+                    diffEngine.compareDtsLines(open.originalDtsText, dtsDraft)
+                        .filter { it.type != DiffType.UNCHANGED }
+                }
+                val astComparison = remember(open.originalDtsText, dtsDraft) {
+                    runCatching {
+                        val origAst = DtsParser().parse(open.originalDtsText).rootNode
+                        val curAst = DtsParser().parse(dtsDraft).rootNode
+                        Pair(
+                            TreeComparator().compareTrees(origAst, curAst),
+                            diffEngine.compareNodes(origAst, curAst),
+                        )
+                    }.getOrNull()
+                }
+                val treeReport = astComparison?.first
+                val nodeSummary = astComparison?.second
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "Perbandingan DTS (Asli vs Saat Ini)",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (nodeSummary != null) {
+                            Text(
+                                text = "Node: +${nodeSummary.addedCount} ditambah · -${nodeSummary.removedCount} dihapus · ~${nodeSummary.modifiedCount} diubah",
+                                fontFamily = Ax1MonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (treeReport != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text = treeReport.summaryReport(),
+                                    fontFamily = Ax1MonoFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(10.dp),
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        if (lineDiffs.isEmpty()) {
+                            Text(
+                                text = "Tidak ada perbedaan baris antara DTS asli dan saat ini.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 120.dp, max = 320.dp),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .padding(10.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    lineDiffs.take(150).forEach { item ->
+                                        val color = when (item.type) {
+                                            DiffType.ADDED -> MaterialTheme.colorScheme.primary
+                                            DiffType.REMOVED -> MaterialTheme.colorScheme.error
+                                            DiffType.MODIFIED -> MaterialTheme.colorScheme.tertiary
+                                            DiffType.UNCHANGED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        Text(
+                                            text = "L${item.lineNumber}: ${item.text}",
+                                            fontFamily = Ax1MonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = color,
+                                        )
+                                    }
+                                    if (lineDiffs.size > 150) {
+                                        Text(
+                                            text = "… dan ${lineDiffs.size - 150} baris perbedaan lainnya.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (activeTab == AppTab.CPU) {
                 // Presets + Cluster Configuration + Manual CSRAM Slot Selection
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -950,26 +1079,47 @@ fun Ax1DtbEditorScreen(
                                 }
                                 IconButton(
                                     onClick = {
+                                        dtsDraft = DtsSyntaxAligner.align(dtsDraft)
+                                        logs.add("Indentasi & spasi sintaks DTS dirapikan.")
+                                    },
+                                    enabled = !isProcessing,
+                                ) {
+                                    Icon(Icons.Rounded.VerticalAlignCenter, contentDescription = "Align sintaks DTS")
+                                }
+                                IconButton(
+                                    onClick = {
                                         runCatching {
                                             val parsed = DtsParser().parse(dtsDraft)
                                             if (parsed.errors.isNotEmpty()) {
+                                                dtsValidationMsg = "ERROR (${parsed.errors.size}): ${parsed.errors.first()}"
                                                 logs.add("ERROR format DTS: ${parsed.errors.first()}")
                                             } else {
                                                 dtsDraft = DtsFormatter().format(parsed.rootNode, parsed.reservations)
-                                                logs.add("DTS berhasil diformat.")
+                                                dtsValidationMsg = "Valid (${parsed.warnings.size} peringatan)"
+                                                logs.add("DTS valid & berhasil diformat.")
                                             }
                                         }.onFailure { err ->
+                                            dtsValidationMsg = "ERROR: ${err.message}"
                                             logs.add("ERROR format DTS: ${err.message}")
                                         }
                                     },
                                     enabled = !isProcessing,
                                 ) {
-                                    Icon(Icons.Rounded.FormatAlignLeft, contentDescription = "Format DTS")
+                                    Icon(Icons.Rounded.FormatAlignLeft, contentDescription = "Format & Validasi DTS")
                                 }
                             }
                         }
 
-                        // Find / Search bar
+                        dtsValidationMsg?.let { msg ->
+                            Text(
+                                text = msg,
+                                fontFamily = Ax1MonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (msg.startsWith("ERROR")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            )
+                        }
+
+                        // Find & Replace bar
                         OutlinedTextField(
                             value = dtsSearchQuery,
                             onValueChange = { dtsSearchQuery = it },
@@ -981,6 +1131,34 @@ fun Ax1DtbEditorScreen(
                         )
 
                         if (dtsSearchQuery.isNotBlank()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = dtsReplaceText,
+                                    onValueChange = { dtsReplaceText = it },
+                                    placeholder = { Text("Ganti dengan…") },
+                                    leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null) },
+                                    singleLine = true,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        val q = dtsSearchQuery
+                                        if (q.isNotEmpty()) {
+                                            val count = Regex(Regex.escape(q)).findAll(dtsDraft).count()
+                                            dtsDraft = dtsDraft.replace(q, dtsReplaceText)
+                                            logs.add("Mengganti $count kemunculan '$q'.")
+                                        }
+                                    },
+                                    enabled = searchMatches.isNotEmpty() && !isProcessing,
+                                ) {
+                                    Text("Ganti Semua")
+                                }
+                            }
+
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainer,
                                 shape = MaterialTheme.shapes.small,
