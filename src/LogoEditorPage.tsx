@@ -371,7 +371,7 @@ export default function LogoEditorPage() {
       />
 
       {/* File picker & controls */}
-      <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3.5">
+      <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3.5">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-sm font-semibold">Input logo.img (MediaTek MTK)</label>
@@ -527,7 +527,7 @@ export default function LogoEditorPage() {
 
       {/* Frame Grid */}
       {container && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-semibold">Frame Kontainer ({filteredEntries.length})</span>
             <div className="flex gap-1.5">

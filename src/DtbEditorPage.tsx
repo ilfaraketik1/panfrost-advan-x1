@@ -294,7 +294,7 @@ export default function DtbEditorPage() {
         onChange={(e) => void handleOpenFile(e.target.files?.[0])}
       />
 
-      <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+      <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-sm font-semibold">Input vendor_boot.img (MT6789 v3/v4)</label>
@@ -375,7 +375,7 @@ export default function DtbEditorPage() {
       )}
 
       {topology && preview && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-4">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-4">
           {/* Sub tabs */}
           <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
             <div className="flex gap-1 bg-entry-bg border border-border rounded-md p-0.5">

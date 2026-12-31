@@ -351,7 +351,7 @@ export default function RefreshPatcherPage() {
       </p>
 
       {/* File picker & slot controls */}
-      <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3.5">
+      <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3.5">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-sm font-semibold">Input vendor_boot.img (Advan X1 v4)</label>
@@ -601,7 +601,7 @@ export default function RefreshPatcherPage() {
 
       {/* Success / download banner */}
       {doneState && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
               <div className="font-semibold">Image vendor_boot OC panel siap diunduh</div>
@@ -631,7 +631,7 @@ export default function RefreshPatcherPage() {
       )}
 
       {/* Log console */}
-      <section className="flex-1 min-h-[220px] max-h-[380px] bg-log-bg border border-border rounded-md overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
+      <section className="flex-1 min-h-[220px] max-h-[380px] bg-md-surface-lowest border border-md-outline-variant rounded-2xl overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
         {logLines.length === 0 ? (
           <span className="text-muted">Log proses OC panel (vendor_boot) akan muncul di sini.</span>
         ) : (

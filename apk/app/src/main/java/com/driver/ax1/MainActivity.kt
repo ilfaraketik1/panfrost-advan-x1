@@ -103,40 +103,23 @@ import com.driver.ax1.core.R54Patcher
 import com.driver.ax1.core.RefreshPatcher
 import com.driver.ax1.core.VendorPartitionDetector
 import com.driver.ax1.core.VendorPartitionInfo
-import com.dtb.editor.ui.DtbEditorHost
-import com.splash.logo.ui.TheLogoHost
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Switch
+import androidx.compose.ui.draw.clip
+import com.driver.ax1.ui.Ax1DtbEditorScreen
+import com.driver.ax1.ui.Ax1LogoEditorScreen
+import com.driver.ax1.ui.Ax1MaterialPalette
+import com.driver.ax1.ui.Ax1MaterialTheme
+import com.driver.ax1.ui.Ax1MonoFamily
+import com.driver.ax1.ui.Ax1ThemeMode
+import com.driver.ax1.ui.Ax1ThemePreferences
+import com.driver.ax1.ui.Ax1ThemePrefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-
-private val DarkPalette = darkColorScheme(
-    primary = Color(0xFFFFFFFF),
-    onPrimary = Color(0xFF0E0E10),
-    secondary = Color(0xFFE6E6EA),
-    onSecondary = Color(0xFF0E0E10),
-    background = Color(0xFF0E0E10),
-    onBackground = Color(0xFFF5F5F7),
-    surface = Color(0xFF17171A),
-    onSurface = Color(0xFFF5F5F7),
-    surfaceVariant = Color(0xFF1C1C20),
-    onSurfaceVariant = Color(0xFF8A8A91),
-    outline = Color(0xFF2A2A2F),
-)
-
-private val LightPalette = lightColorScheme(
-    primary = Color(0xFF111114),
-    onPrimary = Color(0xFFFFFFFF),
-    secondary = Color(0xFF1D1D1F),
-    onSecondary = Color(0xFFFFFFFF),
-    background = Color(0xFFFFFFFF),
-    onBackground = Color(0xFF111114),
-    surface = Color(0xFFF6F6F7),
-    onSurface = Color(0xFF111114),
-    surfaceVariant = Color(0xFFEAEAEE),
-    onSurfaceVariant = Color(0xFF6B6B73),
-    outline = Color(0xFFDCDCE0),
-)
 
 private enum class DriverPage { MESA, R54, OC_PANEL, LOGO, DTB }
 
@@ -175,10 +158,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            var darkTheme by remember { mutableStateOf<Boolean?>(null) }
+            val context = LocalContext.current
+            var themePrefs by remember { mutableStateOf(Ax1ThemePrefs.load(context)) }
             val systemDark = isSystemInDarkTheme()
-            val effectiveDark = darkTheme ?: systemDark
-            MaterialTheme(colorScheme = if (effectiveDark) DarkPalette else LightPalette) {
+            val effectiveDark = when (themePrefs.mode) {
+                Ax1ThemeMode.SYSTEM -> systemDark
+                Ax1ThemeMode.DARK -> true
+                Ax1ThemeMode.LIGHT -> false
+            }
+            Ax1MaterialTheme(
+                palette = themePrefs.palette,
+                darkTheme = effectiveDark,
+                dynamicColor = themePrefs.dynamicColor,
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -189,8 +181,12 @@ class MainActivity : ComponentActivity() {
                             .windowInsetsPadding(WindowInsets.safeDrawing),
                     ) {
                         PatcherScreen(
+                            themePrefs = themePrefs,
                             isDark = effectiveDark,
-                            onToggleTheme = { darkTheme = !effectiveDark },
+                            onUpdateThemePrefs = { updated ->
+                                themePrefs = updated
+                                Ax1ThemePrefs.save(context, updated)
+                            },
                         )
                     }
                 }
@@ -202,8 +198,9 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun PatcherScreen(
+    themePrefs: Ax1ThemePreferences,
     isDark: Boolean,
-    onToggleTheme: () -> Unit,
+    onUpdateThemePrefs: (Ax1ThemePreferences) -> Unit,
 ) {
     val context = LocalContext.current
     val activity = context as ComponentActivity
@@ -488,10 +485,10 @@ private fun PatcherScreen(
                 }
             }
 
-            // Page Switcher (5 integrated tools)
+            // Page Switcher (5 integrated Material 3 tools)
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -541,7 +538,7 @@ private fun PatcherScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    TheLogoHost(isDark = isDark)
+                    Ax1LogoEditorScreen(onBusyChanged = { busy = it })
                 }
             }
             DriverPage.DTB -> {
@@ -550,7 +547,7 @@ private fun PatcherScreen(
                         .weight(1f)
                         .fillMaxWidth(),
                 ) {
-                    DtbEditorHost(isDark = isDark)
+                    Ax1DtbEditorScreen(onBusyChanged = { busy = it })
                 }
             }
             else -> {
@@ -1510,10 +1507,9 @@ private fun PatcherScreen(
 
     if (settingsOpen) {
         SettingsDialog(
+            themePrefs = themePrefs,
             isDark = isDark,
-            onSelectTheme = { dark ->
-                if (dark != isDark) onToggleTheme()
-            },
+            onUpdateThemePrefs = onUpdateThemePrefs,
             onDismiss = { settingsOpen = false },
         )
     }
@@ -1533,13 +1529,13 @@ private fun TabButton(
     onClick: () -> Unit,
 ) {
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        shape = RoundedCornerShape(10.dp),
         modifier = modifier.clickable(enabled = enabled, onClick = onClick),
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
         ) {
             Text(
                 text = label,
@@ -1548,7 +1544,7 @@ private fun TabButton(
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimary
+                    MaterialTheme.colorScheme.onPrimaryContainer
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
@@ -1638,10 +1634,12 @@ private fun FileRow(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsDialog(
+    themePrefs: Ax1ThemePreferences,
     isDark: Boolean,
-    onSelectTheme: (Boolean) -> Unit,
+    onUpdateThemePrefs: (Ax1ThemePreferences) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -1654,32 +1652,121 @@ private fun SettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text(
-                    text = "Tema",
+                    text = "Mode Tampilan",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    FilterChip(
-                        selected = isDark,
-                        onClick = { onSelectTheme(true) },
-                        label = { Text("Dark") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
+                    Ax1ThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = themePrefs.mode == mode,
+                            onClick = { onUpdateThemePrefs(themePrefs.copy(mode = mode)) },
+                            label = { Text(mode.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Material You (Dynamic Color)",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Text(
+                                text = "Ikuti warna wallpaper sistem",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = themePrefs.dynamicColor,
+                            onCheckedChange = { enabled ->
+                                onUpdateThemePrefs(themePrefs.copy(dynamicColor = enabled))
+                            },
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Tema Material 3",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    FilterChip(
-                        selected = !isDark,
-                        onClick = { onSelectTheme(false) },
-                        label = { Text("Light") },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Ax1MaterialPalette.entries.forEach { palette ->
+                            val selected = !themePrefs.dynamicColor && themePrefs.palette == palette
+                            val swatch = if (isDark) palette.swatchDark else palette.swatchLight
+                            Surface(
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.clickable {
+                                    onUpdateThemePrefs(
+                                        themePrefs.copy(palette = palette, dynamicColor = false),
+                                    )
+                                },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = if (isDark) Color(0xFF0E0E10) else Color.White,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = palette.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Surface(

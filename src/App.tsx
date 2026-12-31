@@ -22,6 +22,15 @@ import {
   formatBytes,
   suggestOutputName as buildOutputName,
 } from "./shared.ts";
+import {
+  MATERIAL_PALETTES,
+  type MaterialPaletteId,
+  type ThemeMode,
+  loadMaterialPalette,
+  loadThemeMode,
+  saveMaterialPalette,
+  saveThemeMode,
+} from "./theme.ts";
 
 type ActivePage = "mesa" | "r54" | "refresh" | "logo" | "dtb";
 
@@ -116,7 +125,8 @@ function getInitialPage(): ActivePage {
 
 export default function App() {
   const [activePage, setActivePage] = useState<ActivePage>(getInitialPage);
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [theme, setTheme] = useState<ThemeMode>(loadThemeMode);
+  const [palette, setPalette] = useState<MaterialPaletteId>(loadMaterialPalette);
   const [inputFile, setInputFile] = useState<File | null>(null);
   const [headerInfo, setHeaderInfo] = useState<HeaderDetection | null>(null);
   const [outputName, setOutputName] = useState("");
@@ -149,7 +159,13 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
+    saveThemeMode(theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-palette", palette);
+    saveMaterialPalette(palette);
+  }, [palette]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -357,38 +373,35 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-bg text-fg flex flex-col">
-      <div className="mx-auto w-full max-w-[840px] flex-1 flex flex-col px-5 py-5 gap-3.5">
-        {/* Header */}
-        <header className="flex items-center justify-between gap-3">
-          <div className="flex flex-col">
-            <div className="flex items-baseline gap-2 flex-wrap">
-              <h1 className="text-[22px] font-bold tracking-tight leading-tight">AX1 DRIVER</h1>
-              <span className="text-xs font-mono text-muted">com.driver.ax1</span>
-            </div>
-          </div>
+      <div className="mx-auto w-full max-w-[920px] flex-1 flex flex-col px-5 py-5 gap-4">
+        {/* Header — Material 3 Top Bar */}
+        <header className="flex items-center justify-between gap-4">
+          <h1 className="text-[22px] font-bold tracking-tight leading-none whitespace-nowrap shrink-0">
+            AX1 DRIVER
+          </h1>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              className="px-2.5 py-1 text-sm rounded-md hover:bg-panel transition-colors cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium rounded-full bg-md-surface-container text-md-on-surface hover:bg-md-surface-high transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {theme === "dark" ? "Light" : "Dark"}
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Settings"
-              className="p-1.5 rounded-md hover:bg-panel transition-colors cursor-pointer"
+              aria-label="Pengaturan"
+              className="p-2 rounded-full bg-md-surface-container text-md-on-surface hover:bg-md-surface-high transition-colors shrink-0 cursor-pointer"
             >
               <Settings className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Page Navigation */}
+        {/* Material 3 Segmented Navigation */}
         <nav
           aria-label="Pilih tool"
-          className="flex gap-1 bg-panel border border-border rounded-lg p-1 overflow-x-auto"
+          className="flex gap-1 bg-md-surface-container rounded-2xl p-1 overflow-x-auto"
         >
           {(
             [
@@ -403,10 +416,10 @@ export default function App() {
               key={id}
               type="button"
               onClick={() => switchPage(id)}
-              className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+              className={`flex-1 whitespace-nowrap shrink-0 px-3.5 py-2 rounded-xl text-xs sm:text-sm transition-colors cursor-pointer ${
                 activePage === id
-                  ? "bg-accent text-accent-fg font-semibold"
-                  : "text-muted hover:text-fg hover:bg-entry-bg"
+                  ? "bg-md-primary-container text-md-on-primary-container font-semibold"
+                  : "text-md-on-surface-variant hover:text-md-on-surface hover:bg-md-surface-high/60 font-medium"
               }`}
             >
               {label}
@@ -436,7 +449,7 @@ export default function App() {
         </p>
 
         {/* File pickers + loader mode panel */}
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3.5">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3.5">
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-sm font-semibold">Input vendor.img (stok Advan X1)</label>
@@ -556,7 +569,7 @@ export default function App() {
 
         {/* Advanced pack options */}
         {advancedOpen && (
-          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+          <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
             <div className="grid grid-cols-1 sm:grid-cols-[auto_auto_auto_auto_1fr] items-center gap-2.5 text-sm">
               <label htmlFor="compress-algo" className="font-semibold">
                 Kompresi EROFS
@@ -662,7 +675,7 @@ export default function App() {
 
         {/* Payload & toolchain manifest inspector */}
         {payloadOpen && status && (
-          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3 text-xs">
+          <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-col gap-0.5">
                 <div>
@@ -770,7 +783,7 @@ export default function App() {
 
         {/* Success / download banner */}
         {doneState && (
-          <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+          <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="text-sm">
                 <div className="font-semibold">Image vendor Advan X1 siap diunduh</div>
@@ -805,7 +818,7 @@ export default function App() {
         )}
 
         {/* Log console */}
-        <section className="flex-1 min-h-[220px] max-h-[380px] bg-log-bg border border-border rounded-md overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
+        <section className="flex-1 min-h-[220px] max-h-[380px] bg-md-surface-lowest border border-md-outline-variant rounded-2xl overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
           {logLines.length === 0 ? (
             <span className="text-muted">Log proses patch akan muncul di sini.</span>
           ) : (
@@ -841,46 +854,73 @@ export default function App() {
           onClick={() => setSettingsOpen(false)}
         >
           <div
-            className="w-full max-w-md bg-panel border border-border rounded-xl p-5 flex flex-col gap-4"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-md-surface-low border border-md-outline-variant rounded-3xl p-6 flex flex-col gap-5"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold">Pengaturan</h2>
+              <h2 className="text-lg font-semibold text-md-on-surface">Pengaturan</h2>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(false)}
                 aria-label="Tutup pengaturan"
-                className="p-1 rounded hover:bg-entry-bg cursor-pointer"
+                className="p-1.5 rounded-full hover:bg-md-surface-high text-md-on-surface-variant cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="flex flex-col gap-2">
-              <span className="text-sm font-semibold">Tema</span>
+              <span className="text-sm font-semibold text-md-on-surface">Mode Tampilan</span>
               <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => setTheme("dark")}
-                  className={`px-3.5 py-1.5 rounded-md text-sm border cursor-pointer ${
-                    theme === "dark"
-                      ? "bg-accent text-accent-fg border-accent font-medium"
-                      : "bg-entry-bg text-fg border-border"
-                  }`}
-                >
-                  Dark
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTheme("light")}
-                  className={`px-3.5 py-1.5 rounded-md text-sm border cursor-pointer ${
-                    theme === "light"
-                      ? "bg-accent text-accent-fg border-accent font-medium"
-                      : "bg-entry-bg text-fg border-border"
-                  }`}
-                >
-                  Light
-                </button>
+                {(["dark", "light"] as ThemeMode[]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTheme(mode)}
+                    className={`px-4 py-2 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                      theme === mode
+                        ? "bg-md-primary-container text-md-on-primary-container border-md-primary"
+                        : "bg-md-surface-container text-md-on-surface border-md-outline-variant hover:bg-md-surface-high"
+                    }`}
+                  >
+                    {mode === "dark" ? "Dark" : "Light"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2.5">
+              <span className="text-sm font-semibold text-md-on-surface">Tema Material 3</span>
+              <div className="grid grid-cols-2 gap-2">
+                {MATERIAL_PALETTES.map((item) => {
+                  const selected = palette === item.id;
+                  const swatch = theme === "dark" ? item.swatchDark : item.swatchLight;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setPalette(item.id)}
+                      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                        selected
+                          ? "bg-md-primary-container text-md-on-primary-container border-md-primary"
+                          : "bg-md-surface-container text-md-on-surface border-md-outline-variant hover:bg-md-surface-high"
+                      }`}
+                    >
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0 flex items-center justify-center"
+                        style={{ backgroundColor: swatch }}
+                      >
+                        {selected && (
+                          <Check
+                            className="w-2.5 h-2.5"
+                            style={{ color: theme === "dark" ? "#0E0E10" : "#FFFFFF" }}
+                          />
+                        )}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

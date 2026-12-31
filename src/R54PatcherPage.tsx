@@ -370,7 +370,7 @@ export default function R54PatcherPage() {
       </p>
 
       {/* File pickers + R54 options */}
-      <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3.5">
+      <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3.5">
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-sm font-semibold">Input vendor.img (stok Advan X1 r38p1)</label>
@@ -579,7 +579,7 @@ export default function R54PatcherPage() {
 
       {/* Advanced pack options */}
       {advancedOpen && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
           <div className="grid grid-cols-1 sm:grid-cols-[auto_auto_auto_auto_1fr] items-center gap-2.5 text-sm">
             <label htmlFor="r54-compress-algo" className="font-semibold">
               Kompresi EROFS
@@ -684,7 +684,7 @@ export default function R54PatcherPage() {
 
       {/* R54 payload inspector */}
       {payloadOpen && status && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3 text-xs">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <div>
@@ -903,7 +903,7 @@ export default function R54PatcherPage() {
 
       {/* Success / download banner */}
       {doneState && (
-        <section className="bg-panel border border-border rounded-lg p-4 flex flex-col gap-3">
+        <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
               <div className="font-semibold">Image vendor Advan X1 r54p1 siap diunduh</div>
@@ -944,7 +944,7 @@ export default function R54PatcherPage() {
       )}
 
       {/* Log console */}
-      <section className="flex-1 min-h-[220px] max-h-[380px] bg-log-bg border border-border rounded-md overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
+      <section className="flex-1 min-h-[220px] max-h-[380px] bg-md-surface-lowest border border-md-outline-variant rounded-2xl overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
         {logLines.length === 0 ? (
           <span className="text-muted">Log proses patch r54p1 akan muncul di sini.</span>
         ) : (
