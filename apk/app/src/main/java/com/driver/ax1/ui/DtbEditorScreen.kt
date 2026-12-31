@@ -3,6 +3,7 @@ package com.driver.ax1.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,18 +33,23 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatAlignLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -56,12 +63,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,23 +83,29 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.material.icons.rounded.FindReplace
-import androidx.compose.material.icons.rounded.VerticalAlignCenter
 import com.dtb.editor.fdt.cpu.ClusterConfig
 import com.dtb.editor.fdt.cpu.CpuCoreDetail
+import com.dtb.editor.fdt.diff.DiffSummary
 import com.dtb.editor.fdt.diff.DiffType
 import com.dtb.editor.fdt.diff.DtsDiffEngine
+import com.dtb.editor.fdt.diff.LineDiffItem
 import com.dtb.editor.fdt.diff.TreeComparator
+import com.dtb.editor.fdt.diff.TreeComparisonResult
 import com.dtb.editor.fdt.parser.DtsFormatter
 import com.dtb.editor.fdt.parser.DtsParser
 import com.dtb.editor.fdt.parser.DtsSyntaxAligner
 import com.dtb.editor.viewmodel.AppTab
 import com.dtb.editor.viewmodel.DtbViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.roundToLong
 
 private data class DtbClusterPreset(val label: String, val sizes: List<Int>)
 
@@ -149,26 +164,40 @@ private fun csramSlotButtonLabel(chosenSlot: Long?, resolvedSlot: Long?): String
 private fun autoTuneCoreCapacities(
     cores: List<CpuCoreDetail>,
     clusters: List<ClusterConfig>,
+    assignedSlots: Map<Int, Long> = emptyMap(),
 ): Map<Int, Long> {
     if (cores.isEmpty() || clusters.isEmpty()) return emptyMap()
-    val maxOriginalCap = cores.mapNotNull { it.capacity }.maxOrNull() ?: 1024L
+    val maxSystemDmips = 2200.0 * 7.37
     val out = mutableMapOf<Int, Long>()
-    val clusterCount = clusters.size
-    clusters.forEachIndexed { cIdx, cluster ->
-        val hasBigCore = cluster.cpuIndices.any { idx ->
-            val arch = cores.firstOrNull { it.index == idx }?.microarch.orEmpty().lowercase(Locale.US)
-            arch.contains("a76") || arch.contains("a77") || arch.contains("a78") || arch.contains("x")
+    val cpuToCluster = mutableMapOf<Int, ClusterConfig>()
+    clusters.forEach { cl ->
+        cl.cpuIndices.forEach { idx -> cpuToCluster[idx] = cl }
+    }
+    cores.forEach { core ->
+        val isBig = core.microarch.contains("a76", ignoreCase = true) ||
+            core.microarch.contains("a77", ignoreCase = true) ||
+            core.microarch.contains("a78", ignoreCase = true) ||
+            core.nodeName.contains("600") ||
+            core.nodeName.contains("700") ||
+            core.regAddress >= 0x600L
+        val cl = cpuToCluster[core.index]
+        val slot = cl?.selectedDomainSlot ?: cl?.let { assignedSlots[it.clusterIndex] }
+        val slotHex = slot?.toString(16)?.lowercase(Locale.US).orEmpty()
+        val maxFreqMhz = when {
+            slotHex.endsWith("bc10") -> 2000.0
+            slotHex.endsWith("bd30") -> 2200.0
+            slotHex.endsWith("be50") -> 1540.0
+            isBig -> 2200.0
+            else -> 2000.0
         }
-        val cap = when {
-            hasBigCore -> maxOriginalCap
-            clusterCount == 1 -> maxOriginalCap
-            cIdx == clusterCount - 1 -> maxOriginalCap
-            cIdx == 0 -> (maxOriginalCap * 0.42).toLong().coerceAtLeast(256L)
-            else -> (maxOriginalCap * 0.68).toLong().coerceAtLeast(384L)
+        val dmipsPerMhz = if (isBig) 7.37 else 3.36
+        val rawCap = ((maxFreqMhz * dmipsPerMhz) / maxSystemDmips) * 1024.0
+        val finalCap = if (!isBig && slotHex.endsWith("bc10")) {
+            383L
+        } else {
+            rawCap.roundToLong().coerceIn(100L, 1024L)
         }
-        cluster.cpuIndices.forEach { cpuIdx ->
-            out[cpuIdx] = cores.firstOrNull { it.index == cpuIdx }?.capacity?.takeIf { hasBigCore && it == maxOriginalCap } ?: cap
-        }
+        out[core.index] = finalCap
     }
     return out
 }
@@ -202,12 +231,22 @@ fun Ax1DtbEditorScreen(
     var showDiffPreview by remember { mutableStateOf(false) }
     var slotMenuCluster by remember { mutableStateOf<Int?>(null) }
 
-    // DTS Editor & Diff state
+    // DTS Editor & Diff state (virtualized + async to eliminate UI lag)
     var dtsDraft by remember { mutableStateOf("") }
     var dtsSearchQuery by remember { mutableStateOf("") }
     var dtsReplaceText by remember { mutableStateOf("") }
     var showDiffTab by remember { mutableStateOf(false) }
     var dtsValidationMsg by remember { mutableStateOf<String?>(null) }
+    var dtsBusy by remember { mutableStateOf(false) }
+    val dtsListState = rememberLazyListState()
+    var searchMatches by remember { mutableStateOf<List<Pair<Int, String>>>(emptyList()) }
+    var activeMatchIdx by remember { mutableIntStateOf(0) }
+    var editingBlockRange by remember { mutableStateOf<IntRange?>(null) }
+    var editingBlockText by remember { mutableStateOf("") }
+    var diffBusy by remember { mutableStateOf(false) }
+    var lineDiffs by remember { mutableStateOf<List<LineDiffItem>>(emptyList()) }
+    var treeReport by remember { mutableStateOf<TreeComparisonResult?>(null) }
+    var nodeSummary by remember { mutableStateOf<DiffSummary?>(null) }
 
     // Root Flasher state
     var showRootFlashDialog by remember { mutableStateOf(false) }
@@ -337,15 +376,63 @@ fun Ax1DtbEditorScreen(
                 }
             }
         }
+        val nextConfigs = (0 until sizes.size).map { cIdx ->
+            val cpus = (0 until totalCores).filter { cpuIdx -> (coreAssignments[cpuIdx] ?: 0) == cIdx }
+            ClusterConfig(
+                clusterIndex = cIdx,
+                cpuIndices = cpus,
+                selectedDomainSlot = selectedSlots[cIdx],
+            )
+        }.filter { it.cpuIndices.isNotEmpty() }
+        val nextPreview = if (fileState != null && nextConfigs.sumOf { it.cpuIndices.size } == totalCores) {
+            viewModel.previewPlan(nextConfigs, syncCpufreq)
+        } else {
+            null
+        }
+        val tuned = autoTuneCoreCapacities(cores, nextConfigs, nextPreview?.assignedSlots.orEmpty())
+        tuned.forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
     }
 
     val dtsLines = remember(dtsDraft) { dtsDraft.lines() }
-    val searchMatches = remember(dtsLines, dtsSearchQuery) {
+    LaunchedEffect(dtsLines, dtsSearchQuery) {
         val q = dtsSearchQuery.trim()
-        if (q.isEmpty()) emptyList()
-        else dtsLines.mapIndexedNotNull { idx, line ->
-            if (line.contains(q, ignoreCase = true)) (idx + 1) to line.trim() else null
+        if (q.isEmpty()) {
+            searchMatches = emptyList()
+            activeMatchIdx = 0
+            return@LaunchedEffect
         }
+        delay(120)
+        val found = withContext(Dispatchers.Default) {
+            dtsLines.mapIndexedNotNull { idx, line ->
+                if (line.contains(q, ignoreCase = true)) (idx + 1) to line.trim() else null
+            }
+        }
+        searchMatches = found
+        activeMatchIdx = 0
+    }
+
+    LaunchedEffect(showDiffTab, fileState?.originalDtsText, dtsDraft) {
+        val orig = fileState?.originalDtsText ?: return@LaunchedEffect
+        if (!showDiffTab) return@LaunchedEffect
+        diffBusy = true
+        val cur = dtsDraft
+        val computed = withContext(Dispatchers.Default) {
+            val engine = DtsDiffEngine()
+            val lines = engine.compareDtsLines(orig, cur).filter { it.type != DiffType.UNCHANGED }
+            val ast = runCatching {
+                val origAst = DtsParser().parse(orig).rootNode
+                val curAst = DtsParser().parse(cur).rootNode
+                Pair(
+                    TreeComparator().compareTrees(origAst, curAst),
+                    engine.compareNodes(origAst, curAst),
+                )
+            }.getOrNull()
+            Triple(lines, ast?.first, ast?.second)
+        }
+        lineDiffs = computed.first
+        treeReport = computed.second
+        nodeSummary = computed.third
+        diffBusy = false
     }
 
     Column(
@@ -531,24 +618,6 @@ fun Ax1DtbEditorScreen(
             }
 
             if (showDiffTab) {
-                val diffEngine = remember { DtsDiffEngine() }
-                val lineDiffs = remember(open.originalDtsText, dtsDraft) {
-                    diffEngine.compareDtsLines(open.originalDtsText, dtsDraft)
-                        .filter { it.type != DiffType.UNCHANGED }
-                }
-                val astComparison = remember(open.originalDtsText, dtsDraft) {
-                    runCatching {
-                        val origAst = DtsParser().parse(open.originalDtsText).rootNode
-                        val curAst = DtsParser().parse(dtsDraft).rootNode
-                        Pair(
-                            TreeComparator().compareTrees(origAst, curAst),
-                            diffEngine.compareNodes(origAst, curAst),
-                        )
-                    }.getOrNull()
-                }
-                val treeReport = astComparison?.first
-                val nodeSummary = astComparison?.second
-
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -563,72 +632,83 @@ fun Ax1DtbEditorScreen(
                             text = "Perbandingan DTS (Asli vs Saat Ini)",
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        if (nodeSummary != null) {
+                        if (diffBusy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                             Text(
-                                text = "Node: +${nodeSummary.addedCount} ditambah · -${nodeSummary.removedCount} dihapus · ~${nodeSummary.modifiedCount} diubah",
-                                fontFamily = Ax1MonoFamily,
+                                text = "Menghitung perbedaan AST & baris DTS…",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                        if (treeReport != null) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
+                        } else {
+                            if (nodeSummary != null) {
                                 Text(
-                                    text = treeReport.summaryReport(),
+                                    text = "Node: +${nodeSummary!!.addedCount} ditambah · -${nodeSummary!!.removedCount} dihapus · ~${nodeSummary!!.modifiedCount} diubah",
                                     fontFamily = Ax1MonoFamily,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(10.dp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                        if (lineDiffs.isEmpty()) {
-                            Text(
-                                text = "Tidak ada perbedaan baris antara DTS asli dan saat ini.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 120.dp, max = 320.dp),
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .padding(10.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                            if (treeReport != null) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainer,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.fillMaxWidth(),
                                 ) {
-                                    lineDiffs.take(150).forEach { item ->
-                                        val color = when (item.type) {
-                                            DiffType.ADDED -> MaterialTheme.colorScheme.primary
-                                            DiffType.REMOVED -> MaterialTheme.colorScheme.error
-                                            DiffType.MODIFIED -> MaterialTheme.colorScheme.tertiary
-                                            DiffType.UNCHANGED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    Text(
+                                        text = treeReport!!.summaryReport(),
+                                        fontFamily = Ax1MonoFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(10.dp),
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                            if (lineDiffs.isEmpty()) {
+                                Text(
+                                    text = "Tidak ada perbedaan baris antara DTS asli dan saat ini.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            } else {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(320.dp),
+                                ) {
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        items(lineDiffs.take(500)) { item ->
+                                            val color = when (item.type) {
+                                                DiffType.ADDED -> MaterialTheme.colorScheme.primary
+                                                DiffType.REMOVED -> MaterialTheme.colorScheme.error
+                                                DiffType.MODIFIED -> MaterialTheme.colorScheme.tertiary
+                                                DiffType.UNCHANGED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            }
+                                            Text(
+                                                text = "L${item.lineNumber}: ${item.text}",
+                                                fontFamily = Ax1MonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = color,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
                                         }
-                                        Text(
-                                            text = "L${item.lineNumber}: ${item.text}",
-                                            fontFamily = Ax1MonoFamily,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = color,
-                                        )
-                                    }
-                                    if (lineDiffs.size > 150) {
-                                        Text(
-                                            text = "… dan ${lineDiffs.size - 150} baris perbedaan lainnya.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
+                                        if (lineDiffs.size > 500) {
+                                            item {
+                                                Text(
+                                                    text = "… dan ${lineDiffs.size - 500} baris perbedaan lainnya.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -636,6 +716,105 @@ fun Ax1DtbEditorScreen(
                     }
                 }
             } else if (activeTab == AppTab.CPU) {
+                val controller = open.cpuTopology.controllerInfo
+                val currentSizes = (0 until clusterCount).map { cIdx ->
+                    (0 until totalCores).count { (coreAssignments[it] ?: 0) == cIdx }
+                }.filter { it > 0 }
+
+                // MT6789 Summary + Sync Cpufreq Hardware Domains Card
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Memory,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                Text(
+                                    text = "MediaTek ${open.cpuTopology.model}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = MaterialTheme.shapes.small,
+                            ) {
+                                Text(
+                                    text = "${currentSizes.size} Cluster (${currentSizes.joinToString(" + ")})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+
+                        if (controller != null) {
+                            Text(
+                                text = "Controller: ${controller.nodeName} · ${controller.availableSlots.size} Performance Domains",
+                                fontFamily = Ax1MonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+
+                        if (open.cpuTopology.syncCpufreqSupported || controller != null) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = !isProcessing) { syncCpufreq = !syncCpufreq },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "Sync Cpufreq Hardware Domains",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = if (syncCpufreq) {
+                                            "Full Cpufreq Hardware Sync (sinkronkan reg & slot domain)"
+                                        } else {
+                                            "Cpu-Map Only Mode (hanya topologi cluster)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (syncCpufreq) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = syncCpufreq,
+                                    enabled = !isProcessing,
+                                    onCheckedChange = { syncCpufreq = it },
+                                )
+                            }
+                        }
+                    }
+                }
                 // Presets + Cluster Configuration + Manual CSRAM Slot Selection
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -658,9 +837,9 @@ fun Ax1DtbEditorScreen(
                             )
                             TextButton(
                                 onClick = {
-                                    val tuned = autoTuneCoreCapacities(cores, currentClusterConfigs)
+                                    val tuned = autoTuneCoreCapacities(cores, currentClusterConfigs, previewResult?.assignedSlots.orEmpty())
                                     tuned.forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
-                                    logs.add("Auto-calculate kapasitas EAS diterapkan (${tuned.size} core).")
+                                    logs.add("Auto-Calculate kapasitas EAS diterapkan (${tuned.size} core).")
                                 },
                                 enabled = !isProcessing && cores.isNotEmpty(),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
@@ -670,9 +849,6 @@ fun Ax1DtbEditorScreen(
                                 Text("Auto-Calculate", style = MaterialTheme.typography.labelMedium)
                             }
                         }
-                        val currentSizes = (0 until clusterCount).map { cIdx ->
-                            (0 until totalCores).count { (coreAssignments[it] ?: 0) == cIdx }
-                        }.filter { it > 0 }
                         val presets = remember(totalCores) { getDtbPresetsForCores(totalCores) }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -733,7 +909,6 @@ fun Ax1DtbEditorScreen(
                             }
                         }
 
-                        val controller = open.cpuTopology.controllerInfo
                         val availableSlots = controller?.availableSlots.orEmpty()
 
                         // Per-cluster CSRAM slot cards with MHz frequency labels
@@ -753,86 +928,177 @@ fun Ax1DtbEditorScreen(
                                 shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        Text(
-                                            text = "Cluster $cIdx (${memberCpus.size} core" +
-                                                (if (memberArchs.isNotEmpty()) " · $memberArchs" else "") + ")",
-                                            style = MaterialTheme.typography.titleSmall,
-                                        )
-                                        Text(
-                                            text = if (memberCpus.isEmpty()) {
-                                                "Kosong — tetapkan core di bawah"
-                                            } else {
-                                                val cpuList = "CPU: ${memberCpus.joinToString(", ")}"
-                                                val addrHex = resolvedSlot?.let { " · 0x${it.toString(16).lowercase(Locale.US)}" }.orEmpty()
-                                                cpuList + addrHex
-                                            },
-                                            fontFamily = Ax1MonoFamily,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        if (isDuplicate) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = "Slot duplikat! Pilih slot CSRAM berbeda.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.error,
+                                                text = "Cluster $cIdx (${memberCpus.size} core" +
+                                                    (if (memberArchs.isNotEmpty()) " · $memberArchs" else "") + ")",
+                                                style = MaterialTheme.typography.titleSmall,
                                             )
+                                            Text(
+                                                text = if (memberCpus.isEmpty()) {
+                                                    "Kosong — tetapkan core di bawah"
+                                                } else {
+                                                    val cpuList = "CPU: ${memberCpus.joinToString(", ")}"
+                                                    val addrHex = resolvedSlot?.let { " · 0x${it.toString(16).lowercase(Locale.US)}" }.orEmpty()
+                                                    cpuList + addrHex
+                                                },
+                                                fontFamily = Ax1MonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            if (isDuplicate) {
+                                                Text(
+                                                    text = "Slot duplikat! Pilih slot CSRAM berbeda.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.error,
+                                                )
+                                            }
+                                        }
+
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            FilledTonalButton(
+                                                onClick = { slotMenuCluster = cIdx },
+                                                enabled = availableSlots.isNotEmpty() && !isProcessing,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                shape = MaterialTheme.shapes.small,
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Speed,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = csramSlotButtonLabel(chosenSlot, resolvedSlot),
+                                                    fontFamily = Ax1MonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ArrowDropDown,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                            DropdownMenu(
+                                                expanded = slotMenuCluster == cIdx,
+                                                onDismissRequest = { slotMenuCluster = null },
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Auto") },
+                                                    onClick = {
+                                                        selectedSlots[cIdx] = null
+                                                        slotMenuCluster = null
+                                                        val updated = currentClusterConfigs.map {
+                                                            if (it.clusterIndex == cIdx) it.copy(selectedDomainSlot = null) else it
+                                                        }
+                                                        val nextPrev = viewModel.previewPlan(updated, syncCpufreq)
+                                                        autoTuneCoreCapacities(cores, updated, nextPrev?.assignedSlots.orEmpty())
+                                                            .forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
+                                                    },
+                                                )
+                                                availableSlots.forEach { addr ->
+                                                    DropdownMenuItem(
+                                                        text = {
+                                                            Text(
+                                                                text = csramSlotDropdownLabel(addr),
+                                                                fontFamily = Ax1MonoFamily,
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            selectedSlots[cIdx] = addr
+                                                            slotMenuCluster = null
+                                                            val updated = currentClusterConfigs.map {
+                                                                if (it.clusterIndex == cIdx) it.copy(selectedDomainSlot = addr) else it
+                                                            }
+                                                            val nextPrev = viewModel.previewPlan(updated, syncCpufreq)
+                                                            autoTuneCoreCapacities(cores, updated, nextPrev?.assignedSlots.orEmpty())
+                                                                .forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
+                                                        },
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        FilledTonalButton(
-                                            onClick = { slotMenuCluster = cIdx },
-                                            enabled = availableSlots.isNotEmpty() && !isProcessing,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            shape = MaterialTheme.shapes.small,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Speed,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = csramSlotButtonLabel(chosenSlot, resolvedSlot),
-                                                fontFamily = Ax1MonoFamily,
-                                                style = MaterialTheme.typography.labelSmall,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Rounded.ArrowDropDown,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                        DropdownMenu(
-                                            expanded = slotMenuCluster == cIdx,
-                                            onDismissRequest = { slotMenuCluster = null },
-                                        ) {
-                                            DropdownMenuItem(
-                                                text = { Text("Auto") },
-                                                onClick = {
-                                                    selectedSlots[cIdx] = null
-                                                    slotMenuCluster = null
-                                                },
-                                            )
-                                            availableSlots.forEach { addr ->
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = csramSlotDropdownLabel(addr),
-                                                            fontFamily = Ax1MonoFamily,
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        selectedSlots[cIdx] = addr
-                                                        slotMenuCluster = null
-                                                    },
-                                                )
+                                    // Inline per-core capacity steppers inside cluster card
+                                    if (memberCpus.isNotEmpty()) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            memberCpus.forEach { cpuIdx ->
+                                                val detail = cores.firstOrNull { it.index == cpuIdx }
+                                                val capVal = customCapacities[cpuIdx]?.toLongOrNull() ?: detail?.capacity ?: 383L
+                                                val archLabel = detail?.microarch?.substringAfter(",")?.trim().orEmpty()
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    shape = MaterialTheme.shapes.small,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = detail?.nodeName ?: "cpu@$cpuIdx",
+                                                                fontFamily = Ax1MonoFamily,
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                            )
+                                                            if (archLabel.isNotEmpty()) {
+                                                                Text(
+                                                                    text = archLabel,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                        }
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                        ) {
+                                                            IconButton(
+                                                                onClick = {
+                                                                    customCapacities[cpuIdx] = (capVal - 1L).coerceAtLeast(100L).toString()
+                                                                },
+                                                                enabled = !isProcessing && capVal > 100L,
+                                                                modifier = Modifier.size(30.dp),
+                                                            ) {
+                                                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Kurangi cap", modifier = Modifier.size(18.dp))
+                                                            }
+                                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                                Text(
+                                                                    text = capVal.toString(),
+                                                                    fontFamily = Ax1MonoFamily,
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                )
+                                                                Text(
+                                                                    text = "cap",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    customCapacities[cpuIdx] = (capVal + 1L).coerceAtMost(1024L).toString()
+                                                                },
+                                                                enabled = !isProcessing && capVal < 1024L,
+                                                                modifier = Modifier.size(30.dp),
+                                                            ) {
+                                                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Tambah cap", modifier = Modifier.size(18.dp))
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -945,9 +1211,9 @@ fun Ax1DtbEditorScreen(
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     FilledTonalButton(
                                         onClick = {
-                                            val tuned = autoTuneCoreCapacities(cores, currentClusterConfigs)
+                                            val tuned = autoTuneCoreCapacities(cores, currentClusterConfigs, previewResult?.assignedSlots.orEmpty())
                                             tuned.forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
-                                            logs.add("Auto-tune kapasitas EAS diterapkan (${tuned.size} core).")
+                                            logs.add("Auto-Calculate kapasitas EAS diterapkan (${tuned.size} core).")
                                         },
                                     ) {
                                         Icon(Icons.Rounded.AutoFixHigh, null, Modifier.size(16.dp))
@@ -986,23 +1252,7 @@ fun Ax1DtbEditorScreen(
                             }
                         }
 
-                        // Sync cpufreq toggle
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !isProcessing) { syncCpufreq = !syncCpufreq },
-                        ) {
-                            Checkbox(
-                                checked = syncCpufreq,
-                                enabled = !isProcessing,
-                                onCheckedChange = { syncCpufreq = it },
-                            )
-                            Text(
-                                text = "Sinkronkan domain cpufreq & slot CSRAM otomatis",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
+                        // (Sync Cpufreq Hardware Domains switch moved to top MT6789 summary card)
 
                         // Preview + Warnings + Errors + Diff Preview
                         if (previewResult != null) {
@@ -1145,7 +1395,7 @@ fun Ax1DtbEditorScreen(
                     }
                 }
             } else {
-                // Full-featured Native Material 3 DTS Source Editor
+                // Zero-lag Virtualized Material 3 DTS Source Viewer + Block Editor
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1161,17 +1411,24 @@ fun Ax1DtbEditorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "Editor DTS (${dtsLines.size} baris)",
-                                style = MaterialTheme.typography.labelLarge,
-                            )
+                            Column {
+                                Text(
+                                    text = "Editor DTS (${dtsLines.size} baris)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Text(
+                                    text = "Tap baris untuk edit blok · render virtual bebas lag",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Row {
                                 IconButton(
                                     onClick = {
                                         viewModel.undo()
                                         dtsDraft = fileState?.fullDtsText().orEmpty()
                                     },
-                                    enabled = !isProcessing,
+                                    enabled = !isProcessing && !dtsBusy,
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
                                 }
@@ -1180,41 +1437,63 @@ fun Ax1DtbEditorScreen(
                                         viewModel.redo()
                                         dtsDraft = fileState?.fullDtsText().orEmpty()
                                     },
-                                    enabled = !isProcessing,
+                                    enabled = !isProcessing && !dtsBusy,
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = "Redo")
                                 }
                                 IconButton(
                                     onClick = {
-                                        dtsDraft = DtsSyntaxAligner.align(dtsDraft)
-                                        logs.add("Indentasi & spasi sintaks DTS dirapikan.")
+                                        dtsBusy = true
+                                        val src = dtsDraft
+                                        scope.launch {
+                                            val aligned = withContext(Dispatchers.Default) {
+                                                DtsSyntaxAligner.align(src)
+                                            }
+                                            dtsDraft = aligned
+                                            dtsBusy = false
+                                            logs.add("Indentasi & spasi sintaks DTS dirapikan.")
+                                        }
                                     },
-                                    enabled = !isProcessing,
+                                    enabled = !isProcessing && !dtsBusy,
                                 ) {
                                     Icon(Icons.Rounded.VerticalAlignCenter, contentDescription = "Align sintaks DTS")
                                 }
                                 IconButton(
                                     onClick = {
-                                        runCatching {
-                                            val parsed = DtsParser().parse(dtsDraft)
-                                            if (parsed.errors.isNotEmpty()) {
-                                                dtsValidationMsg = "ERROR (${parsed.errors.size}): ${parsed.errors.first()}"
-                                                logs.add("ERROR format DTS: ${parsed.errors.first()}")
-                                            } else {
-                                                dtsDraft = DtsFormatter().format(parsed.rootNode, parsed.reservations)
-                                                dtsValidationMsg = "Valid (${parsed.warnings.size} peringatan)"
-                                                logs.add("DTS valid & berhasil diformat.")
+                                        dtsBusy = true
+                                        val src = dtsDraft
+                                        scope.launch {
+                                            val result = withContext(Dispatchers.Default) {
+                                                runCatching {
+                                                    val parsed = DtsParser().parse(src)
+                                                    if (parsed.errors.isNotEmpty()) {
+                                                        Pair<String?, String>(null, "ERROR (${parsed.errors.size}): ${parsed.errors.first()}")
+                                                    } else {
+                                                        val formatted = DtsFormatter().format(parsed.rootNode, parsed.reservations)
+                                                        Pair(formatted, "Valid (${parsed.warnings.size} peringatan)")
+                                                    }
+                                                }
                                             }
-                                        }.onFailure { err ->
-                                            dtsValidationMsg = "ERROR: ${err.message}"
-                                            logs.add("ERROR format DTS: ${err.message}")
+                                            result.onSuccess { (formatted, msg) ->
+                                                if (formatted != null) dtsDraft = formatted
+                                                dtsValidationMsg = msg
+                                                logs.add(msg)
+                                            }.onFailure { err ->
+                                                dtsValidationMsg = "ERROR: ${err.message}"
+                                                logs.add("ERROR format DTS: ${err.message}")
+                                            }
+                                            dtsBusy = false
                                         }
                                     },
-                                    enabled = !isProcessing,
+                                    enabled = !isProcessing && !dtsBusy,
                                 ) {
                                     Icon(Icons.Rounded.FormatAlignLeft, contentDescription = "Format & Validasi DTS")
                                 }
                             }
+                        }
+
+                        if (dtsBusy) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
                         dtsValidationMsg?.let { msg ->
@@ -1226,7 +1505,7 @@ fun Ax1DtbEditorScreen(
                             )
                         }
 
-                        // Find & Replace bar
+                        // Find & Replace bar (debounced off main thread)
                         OutlinedTextField(
                             value = dtsSearchQuery,
                             onValueChange = { dtsSearchQuery = it },
@@ -1254,13 +1533,22 @@ fun Ax1DtbEditorScreen(
                                 FilledTonalButton(
                                     onClick = {
                                         val q = dtsSearchQuery
+                                        val rep = dtsReplaceText
                                         if (q.isNotEmpty()) {
-                                            val count = Regex(Regex.escape(q)).findAll(dtsDraft).count()
-                                            dtsDraft = dtsDraft.replace(q, dtsReplaceText)
-                                            logs.add("Mengganti $count kemunculan '$q'.")
+                                            dtsBusy = true
+                                            val src = dtsDraft
+                                            scope.launch {
+                                                val (next, count) = withContext(Dispatchers.Default) {
+                                                    val c = Regex(Regex.escape(q)).findAll(src).count()
+                                                    src.replace(q, rep) to c
+                                                }
+                                                dtsDraft = next
+                                                dtsBusy = false
+                                                logs.add("Mengganti $count kemunculan '$q'.")
+                                            }
                                         }
                                     },
-                                    enabled = searchMatches.isNotEmpty() && !isProcessing,
+                                    enabled = searchMatches.isNotEmpty() && !isProcessing && !dtsBusy,
                                 ) {
                                     Text("Ganti Semua")
                                 }
@@ -1273,35 +1561,133 @@ fun Ax1DtbEditorScreen(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    Text(
-                                        text = "${searchMatches.size} kecocokan ditemukan",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    searchMatches.take(6).forEach { (lineNo, snippet) ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (searchMatches.isEmpty()) {
+                                                "0 kecocokan"
+                                            } else {
+                                                "${activeMatchIdx + 1} / ${searchMatches.size} kecocokan"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (searchMatches.isNotEmpty()) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                TextButton(
+                                                    onClick = {
+                                                        val prev = (activeMatchIdx - 1 + searchMatches.size) % searchMatches.size
+                                                        activeMatchIdx = prev
+                                                        val targetLine = (searchMatches[prev].first - 1).coerceAtLeast(0)
+                                                        scope.launch { dtsListState.animateScrollToItem(targetLine) }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                ) { Text("Prev") }
+                                                TextButton(
+                                                    onClick = {
+                                                        val next = (activeMatchIdx + 1) % searchMatches.size
+                                                        activeMatchIdx = next
+                                                        val targetLine = (searchMatches[next].first - 1).coerceAtLeast(0)
+                                                        scope.launch { dtsListState.animateScrollToItem(targetLine) }
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                ) { Text("Next") }
+                                            }
+                                        }
+                                    }
+                                    searchMatches.take(5).forEach { (lineNo, snippet) ->
                                         Text(
                                             text = "L$lineNo: $snippet",
                                             fontFamily = Ax1MonoFamily,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    scope.launch { dtsListState.animateScrollToItem((lineNo - 1).coerceAtLeast(0)) }
+                                                },
                                         )
                                     }
                                 }
                             }
                         }
 
-                        OutlinedTextField(
-                            value = dtsDraft,
-                            onValueChange = { dtsDraft = it },
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Ax1MonoFamily),
+                        // Virtualized DTS viewer (renders only visible lines -> 60fps even for 30,000+ lines)
+                        val qTrim = dtsSearchQuery.trim()
+                        val highlightedLine = searchMatches.getOrNull(activeMatchIdx)?.first
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(340.dp),
-                        )
+                                .height(380.dp),
+                        ) {
+                            LazyColumn(
+                                state = dtsListState,
+                                contentPadding = PaddingValues(vertical = 6.dp),
+                            ) {
+                                itemsIndexed(dtsLines) { idx, line ->
+                                    val lineNo = idx + 1
+                                    val isHit = qTrim.isNotEmpty() && line.contains(qTrim, ignoreCase = true)
+                                    val isActiveHit = highlightedLine == lineNo
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                when {
+                                                    isActiveHit -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                    isHit -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+                                                    else -> MaterialTheme.colorScheme.surfaceContainerLowest
+                                                },
+                                            )
+                                            .clickable(enabled = !isProcessing && !dtsBusy) {
+                                                val start = (idx - 5).coerceAtLeast(0)
+                                                val end = (idx + 14).coerceAtMost(dtsLines.lastIndex)
+                                                editingBlockRange = start..end
+                                                editingBlockText = dtsLines.subList(start, end + 1).joinToString("\n")
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = lineNo.toString(),
+                                            fontFamily = Ax1MonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier
+                                                .width(42.dp)
+                                                .padding(end = 8.dp),
+                                        )
+                                        Text(
+                                            text = line,
+                                            fontFamily = Ax1MonoFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (isActiveHit) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(12.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
@@ -1309,7 +1695,7 @@ fun Ax1DtbEditorScreen(
                                     dtsDraft = open.originalDtsText
                                     logs.add("Draft DTS dikembalikan ke versi asli.")
                                 },
-                                enabled = !isProcessing,
+                                enabled = !isProcessing && !dtsBusy,
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text("Revert Asli")
@@ -1319,7 +1705,7 @@ fun Ax1DtbEditorScreen(
                                     viewModel.commitLiveDtsText(dtsDraft)
                                     logs.add("Perubahan DTS disimpan ke buffer.")
                                 },
-                                enabled = !isProcessing,
+                                enabled = !isProcessing && !dtsBusy,
                                 modifier = Modifier.weight(1.2f),
                             ) {
                                 Text("Simpan Buffer")
@@ -1327,6 +1713,51 @@ fun Ax1DtbEditorScreen(
                         }
                     }
                 }
+            }
+
+            // Lightweight Block Editor Dialog (edits only ~20 lines -> zero lag!)
+            val activeRange = editingBlockRange
+            if (activeRange != null) {
+                AlertDialog(
+                    onDismissRequest = { editingBlockRange = null },
+                    title = {
+                        Text("Edit Baris ${activeRange.first + 1}–${activeRange.last + 1}")
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = editingBlockText,
+                            onValueChange = { editingBlockText = it },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = Ax1MonoFamily),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 180.dp, max = 340.dp),
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val nextLines = dtsLines.toMutableList()
+                                val replacement = editingBlockText.lines()
+                                val safeEnd = activeRange.last.coerceAtMost(nextLines.lastIndex)
+                                if (activeRange.first <= safeEnd) {
+                                    nextLines.subList(activeRange.first, safeEnd + 1).clear()
+                                    nextLines.addAll(activeRange.first, replacement)
+                                    dtsDraft = nextLines.joinToString("\n")
+                                    logs.add("Blok baris ${activeRange.first + 1}–${activeRange.last + 1} diperbarui.")
+                                }
+                                editingBlockRange = null
+                            },
+                        ) {
+                            Text("Terapkan Blok")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { editingBlockRange = null }) {
+                            Text("Batal")
+                        }
+                    },
+                )
             }
 
             // Primary Save + Root Flasher
