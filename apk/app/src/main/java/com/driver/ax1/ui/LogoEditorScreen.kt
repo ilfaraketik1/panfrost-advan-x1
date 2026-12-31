@@ -3,6 +3,7 @@ package com.driver.ax1.ui
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
 import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -11,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,12 +38,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -62,6 +71,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +79,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -78,12 +91,21 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.splash.logo.codec.FitMode
+import com.splash.logo.codec.ImageSpec
 import com.splash.logo.codec.LogoEntryMeta
 import com.splash.logo.codec.PixelFormat
 import com.splash.logo.ui.GalleryFilter
 import com.splash.logo.ui.LogoEditorViewModel
 import com.splash.logo.ui.PendingReplaceTarget
 import com.splash.logo.ui.UiEvent
+import java.util.Locale
+
+private fun formatLogoBytes(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    return String.format(Locale.US, "%.2f MB", kb / 1024.0)
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -96,6 +118,9 @@ fun Ax1LogoEditorScreen(
     val scrollState = rememberScrollState()
     val logListState = rememberLazyListState()
     var showRootPanel by remember { mutableStateOf(false) }
+    var replaceSourceTarget by remember { mutableStateOf<Int?>(null) }
+    var flashAllSlots by remember { mutableStateOf(false) }
+    var showSmallAssetsInfo by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.isBusy) {
         onBusyChanged(state.isBusy)
@@ -170,6 +195,32 @@ fun Ax1LogoEditorScreen(
         viewModel.onPhotoSelected(uri)
     }
 
+    fun launchSystemChooserFor(entryIndex: Int) {
+        viewModel.preparePhotoReplace(PendingReplaceTarget.Single(entryIndex))
+        val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val pickIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val getContentIntent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "image/*"
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(openDocIntent, "Pilih Gambar").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(pickIntent, getContentIntent))
+        }
+        try {
+            imageChooserLauncher.launch(chooser)
+        } catch (_: ActivityNotFoundException) {
+            openImageDocLauncher.launch(arrayOf("image/*"))
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -201,12 +252,12 @@ fun Ax1LogoEditorScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "Edit, ganti gambar, ekspor PNG, dan rebuild logo.img MediaTek (magic 0x58881688) langsung di perangkat.",
+            text = "Inspect, ganti gambar, zoom full-res, ekspor PNG, backup/flash partisi root, dan rebuild logo.img MediaTek (magic 0x58881688).",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        // Input & build controls card (unified AX1 DRIVER M3 style)
+        // Input, budget, fit mode & root partition controls
         Card(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -253,17 +304,32 @@ fun Ax1LogoEditorScreen(
 
                 if (container != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    val limitBytes = state.effectiveBuildLimitBytes ?: container.originalFileSize.toLong()
+                    val usedBytes = container.currentPayloadEnd
+                    val ratio = if (limitBytes > 0L) (usedBytes.toFloat() / limitBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                    val overBudget = usedBytes > limitBytes
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "${state.editableEntries.size} gambar · ${state.modifiedCount} diubah · ${container.originalFileSize / 1024} KB",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = Ax1MonoFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "${state.editableEntries.size} gambar layar · ${state.modifiedCount} diubah · ${state.unresolvedCount} perlu ukuran",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Payload: ${formatLogoBytes(usedBytes)} / ${formatLogoBytes(limitBytes)}" +
+                                    (if (container.isLikelyTrimmed) " · trimmed" else "") +
+                                    (if (state.hiddenSmallAssetCount > 0) " · ${state.hiddenSmallAssetCount} aset kecil disembunyikan" else ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = Ax1MonoFamily,
+                                color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         TextButton(
                             onClick = {
                                 viewModel.exitEditor()
@@ -276,10 +342,41 @@ fun Ax1LogoEditorScreen(
                         }
                     }
 
+                    LinearProgressIndicator(
+                        progress = { ratio },
+                        color = if (overBudget) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(3.dp)),
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "tot=0x${container.originalTot.toString(16)} · delta=0x${container.hdrDelta.toString(16)} · file=${formatLogoBytes(container.originalFileSize.toLong())}",
+                            fontFamily = Ax1MonoFamily,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (state.hiddenSmallAssetCount > 0) {
+                            Text(
+                                text = "Info aset",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.clickable { showSmallAssetsInfo = true },
+                            )
+                        }
+                    }
+
                     // Fit mode selector
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Mode Skala Gambar",
+                            text = "Mode Skala Gambar (saat Ganti)",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -315,16 +412,16 @@ fun Ax1LogoEditorScreen(
                             onCheckedChange = { viewModel.setTrimTo512(it) },
                         )
                         Text(
-                            text = "Pangkas padding akhir ke kelipatan 512 byte (hemat ukuran)",
+                            text = "Pangkas padding akhir ke kelipatan 512 byte (disarankan)",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
 
-                // Optional root partition actions
+                // Root partition manager (full features: load, backup, export backup, restore, flash single/multi)
                 val rootEnv = state.rootEnv
-                if (rootEnv != null && rootEnv.isRooted && rootEnv.partitions.isNotEmpty()) {
+                if (rootEnv != null) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
@@ -334,81 +431,248 @@ fun Ax1LogoEditorScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (rootEnv.isRooted) {
+                                    "Partisi Root (${rootEnv.partitions.size} terdeteksi)"
+                                } else {
+                                    "Partisi Root (non-root)"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = rootEnv.statusMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
-                            text = "Akses Partisi Root (${rootEnv.partitions.size} partisi)",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        Text(
-                            text = if (showRootPanel) "Sembunyikan" else "Tampilkan",
+                            text = if (showRootPanel) "Sembunyikan" else "Kelola",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
+
                     if (showRootPanel) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                rootEnv.partitions.forEachIndexed { idx, part ->
-                                    FilterChip(
-                                        selected = state.selectedPartitionIndex == idx,
-                                        onClick = { viewModel.selectPartition(idx) },
-                                        label = {
-                                            Text(part.slot.label + if (part.isActiveSlot) " *" else "")
-                                        },
-                                    )
-                                }
-                            }
-                            val selectedPart = rootEnv.partitions.getOrNull(state.selectedPartitionIndex)
-                            if (selectedPart != null) {
+                            if (rootEnv.isRooted && rootEnv.partitions.isNotEmpty()) {
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    FilledTonalButton(
-                                        onClick = { viewModel.loadFromPartition(selectedPart) },
-                                        enabled = !state.isBusy,
-                                    ) {
-                                        Text("Baca dari Partisi")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { viewModel.backupPartition(selectedPart) },
-                                        enabled = !state.isBusy,
-                                    ) {
-                                        Text("Backup")
-                                    }
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.prepareFlashFile(listOf(selectedPart))
-                                            pickFlashFileLauncher.launch(arrayOf("*/*"))
-                                        },
-                                        enabled = !state.isBusy,
-                                    ) {
-                                        Text("Flash File")
-                                    }
-                                    if (rootEnv.latestBackup != null) {
-                                        TextButton(
-                                            onClick = { viewModel.restoreBackup() },
-                                            enabled = !state.isBusy,
-                                        ) {
-                                            Text("Restore Backup")
-                                        }
-                                        TextButton(
-                                            onClick = { viewModel.exportLatestBackup() },
-                                            enabled = !state.isBusy,
-                                        ) {
-                                            Text("Ekspor Backup")
-                                        }
-                                    }
-                                    IconButton(
-                                        onClick = { viewModel.refreshRootEnvironment() },
-                                        enabled = !state.isBusy,
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = "Segarkan root")
+                                    rootEnv.partitions.forEachIndexed { idx, part ->
+                                        FilterChip(
+                                            selected = state.selectedPartitionIndex == idx,
+                                            onClick = { viewModel.selectPartition(idx) },
+                                            label = {
+                                                Text(
+                                                    part.slot.label +
+                                                        (if (part.isActiveSlot) " (aktif)" else "") +
+                                                        " · ${formatLogoBytes(part.sizeBytes)}",
+                                                )
+                                            },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            ),
+                                        )
                                     }
                                 }
+
+                                val selectedPart = rootEnv.partitions.getOrNull(state.selectedPartitionIndex)
+                                if (selectedPart != null) {
+                                    Text(
+                                        text = "Block: ${selectedPart.blockPath}",
+                                        fontFamily = Ax1MonoFamily,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    if (rootEnv.partitions.size > 1) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.clickable { flashAllSlots = !flashAllSlots },
+                                        ) {
+                                            Checkbox(
+                                                checked = flashAllSlots,
+                                                onCheckedChange = { flashAllSlots = it },
+                                            )
+                                            Text(
+                                                text = "Flash ke semua slot (${rootEnv.partitions.joinToString(" + ") { it.slot.label }})",
+                                                style = MaterialTheme.typography.bodySmall,
+                                            )
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { viewModel.loadFromPartition(selectedPart) },
+                                            enabled = !state.isBusy,
+                                        ) {
+                                            Icon(Icons.Rounded.FolderOpen, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Baca Partisi")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { viewModel.backupPartition(selectedPart) },
+                                            enabled = !state.isBusy,
+                                        ) {
+                                            Icon(Icons.Rounded.Backup, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Backup")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val targets = if (flashAllSlots && rootEnv.partitions.size > 1) {
+                                                    rootEnv.partitions
+                                                } else {
+                                                    listOf(selectedPart)
+                                                }
+                                                viewModel.prepareFlashFile(targets)
+                                                pickFlashFileLauncher.launch(arrayOf("*/*"))
+                                            },
+                                            enabled = !state.isBusy,
+                                        ) {
+                                            Icon(Icons.Rounded.FlashOn, null, Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(if (flashAllSlots && rootEnv.partitions.size > 1) "Flash Semua Slot" else "Flash File")
+                                        }
+                                    }
+                                }
+
+                                val backup = rootEnv.latestBackup
+                                if (backup != null) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainer,
+                                        shape = MaterialTheme.shapes.small,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            Text(
+                                                text = "Backup terakhir: ${backup.slotLabel} (${formatLogoBytes(backup.byteSize.toLong())})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                            )
+                                            Text(
+                                                text = "SHA-256: ${backup.sha256.take(24)}…",
+                                                fontFamily = Ax1MonoFamily,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = { viewModel.restoreBackup() },
+                                                    enabled = !state.isBusy,
+                                                ) {
+                                                    Text("Restore via dd")
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { viewModel.exportLatestBackup() },
+                                                    enabled = !state.isBusy,
+                                                ) {
+                                                    Text("Ekspor Backup")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = "Akses root tidak aktif. Gunakan mode file (Browse / Build & Simpan) lalu flash manual lewat fastboot flash logo.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+
+                            OutlinedButton(
+                                onClick = { viewModel.refreshRootEnvironment() },
+                                enabled = !state.isBusy,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Segarkan Status Root")
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Last build verification summary card
+        val buildOut = state.lastBuildOutput
+        if (buildOut != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Build Terverifikasi (${buildOut.verifiedImageCount} gambar · ${formatLogoBytes(buildOut.bytes.size.toLong())})",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    Text(
+                        text = "SHA-256: ${buildOut.sha256.take(32)}… · tot=0x${buildOut.totNew.toString(16)} · off4=0x${buildOut.newOffset4.toString(16)}" +
+                            (if (buildOut.trimmedTo512) " · trim512" else ""),
+                        fontFamily = Ax1MonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
+
+        // Last flash verification summary card
+        val flashRes = state.lastFlashResult
+        if (flashRes != null) {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (flashRes.verified) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                ),
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = if (flashRes.verified) {
+                            "Flash Terverifikasi — ${flashRes.partitionPath}"
+                        } else {
+                            "Verifikasi Flash Gagal — ${flashRes.partitionPath}"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (flashRes.verified) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                    )
+                    Text(
+                        text = "${formatLogoBytes(flashRes.bytesWritten.toLong())} · exp ${flashRes.expectedSha256.take(12)} · act ${flashRes.actualSha256.take(12)}",
+                        fontFamily = Ax1MonoFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (flashRes.verified) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                    )
                 }
             }
         }
@@ -459,7 +723,7 @@ fun Ax1LogoEditorScreen(
         }
 
         if (container != null) {
-            // Filter bar
+            // Gallery filter chips
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -482,7 +746,7 @@ fun Ax1LogoEditorScreen(
                 }
             }
 
-            // Image entries list (single-elevation M3 cards)
+            // Image entries list
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (filteredEntries.isEmpty()) {
                     Card(
@@ -505,12 +769,7 @@ fun Ax1LogoEditorScreen(
                             thumbnail = state.thumbnails[entry.index],
                             enabled = !state.isBusy,
                             onInspect = { viewModel.openInspector(entry.index) },
-                            onReplace = {
-                                viewModel.preparePhotoReplace(PendingReplaceTarget.Single(entry.index))
-                                pickGalleryLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
+                            onReplace = { replaceSourceTarget = entry.index },
                             onRevert = { viewModel.revertEntry(entry.index) },
                         )
                     }
@@ -593,7 +852,82 @@ fun Ax1LogoEditorScreen(
         )
     }
 
-    // Inspector modal styled with AX1 DRIVER Material 3
+    // Source picker dialog (Gallery / Files / System Chooser)
+    val pendingTarget = replaceSourceTarget
+    if (pendingTarget != null) {
+        AlertDialog(
+            onDismissRequest = { replaceSourceTarget = null },
+            title = { Text("Pilih Sumber Gambar (#$pendingTarget)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Mode skala aktif: ${state.fitMode.label}. Gambar otomatis di-encode ke format piksel asli entri.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            replaceSourceTarget = null
+                            viewModel.preparePhotoReplace(PendingReplaceTarget.Single(pendingTarget))
+                            pickGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Galeri (Photo Picker)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            replaceSourceTarget = null
+                            viewModel.preparePhotoReplace(PendingReplaceTarget.Single(pendingTarget))
+                            openImageDocLauncher.launch(arrayOf("image/*"))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("File Manager (Dokumen)")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            replaceSourceTarget = null
+                            launchSystemChooserFor(pendingTarget)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Rounded.Image, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Pemilih Aplikasi Sistem")
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { replaceSourceTarget = null }) { Text("Batal") }
+            },
+        )
+    }
+
+    if (showSmallAssetsInfo && container != null) {
+        AlertDialog(
+            onDismissRequest = { showSmallAssetsInfo = false },
+            title = { Text("Aset Kecil Disembunyikan") },
+            text = {
+                Text(
+                    text = "Terdapat ${state.hiddenSmallAssetCount} aset kecil (ikon angka/baterai/indikator) yang disembunyikan dari daftar editor layar agar tidak terubah secara tidak sengaja. Seluruh aset tersebut tetap dipertahankan utuh saat rebuild.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showSmallAssetsInfo = false }) { Text("Mengerti") }
+            },
+        )
+    }
+
+    // Full-featured Inspector modal with pinch-to-zoom, pan, double-tap reset, PNG export, revert, manual spec
     val inspected = state.inspectedEntry
     if (inspected != null) {
         LogoInspectorDialog(
@@ -601,6 +935,7 @@ fun Ax1LogoEditorScreen(
             preview = state.inspectedFullBitmap ?: state.thumbnails[inspected.index],
             candidates = state.inspectedCandidates,
             onDismiss = { viewModel.closeInspector() },
+            onLoadFullRes = { viewModel.ensureFullResolutionPreview() },
             onSavePng = { viewModel.saveExtractedImage() },
             onReplaceGallery = {
                 viewModel.preparePhotoReplace(PendingReplaceTarget.Single(inspected.index))
@@ -610,24 +945,9 @@ fun Ax1LogoEditorScreen(
             },
             onReplaceFiles = {
                 viewModel.preparePhotoReplace(PendingReplaceTarget.Single(inspected.index))
-                val openDocIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "image/*"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val pickIntent = Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI).apply {
-                    type = "image/*"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                try {
-                    val chooser = Intent.createChooser(openDocIntent, "Pilih Gambar").apply {
-                        putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(pickIntent))
-                    }
-                    imageChooserLauncher.launch(chooser)
-                } catch (_: ActivityNotFoundException) {
-                    openImageDocLauncher.launch(arrayOf("image/*"))
-                }
+                openImageDocLauncher.launch(arrayOf("image/*"))
             },
+            onReplaceChooser = { launchSystemChooserFor(inspected.index) },
             onApplySpec = { w, h, fmt, applyAll ->
                 viewModel.applyManualSpec(inspected.index, w, h, fmt, applyAll)
             },
@@ -660,7 +980,7 @@ fun Ax1LogoEditorScreen(
 @Composable
 private fun LogoEntryCard(
     entry: LogoEntryMeta,
-    thumbnail: android.graphics.Bitmap?,
+    thumbnail: Bitmap?,
     enabled: Boolean,
     onInspect: () -> Unit,
     onReplace: () -> Unit,
@@ -723,14 +1043,14 @@ private fun LogoEntryCard(
                     text = if (spec != null) {
                         "${spec.width}×${spec.height} · ${spec.pixelFormat.shortLabel}"
                     } else {
-                        "Ukuran belum terdeteksi (${entry.rawByteSize} B)"
+                        "Ukuran belum terdeteksi (${formatLogoBytes(entry.rawByteSize.toLong())})"
                     },
                     fontFamily = Ax1MonoFamily,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "Zlib: ${entry.compressedBytes.size} B · Raw: ${entry.rawByteSize} B",
+                    text = "Zlib: ${formatLogoBytes(entry.compressedBytes.size.toLong())} · off=0x${entry.originalOffsetRel512.toString(16)}",
                     fontFamily = Ax1MonoFamily,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -768,12 +1088,14 @@ private fun LogoEntryCard(
 @Composable
 private fun LogoInspectorDialog(
     entry: LogoEntryMeta,
-    preview: android.graphics.Bitmap?,
-    candidates: List<com.splash.logo.codec.ImageSpec>,
+    preview: Bitmap?,
+    candidates: List<ImageSpec>,
     onDismiss: () -> Unit,
+    onLoadFullRes: () -> Unit,
     onSavePng: () -> Unit,
     onReplaceGallery: () -> Unit,
     onReplaceFiles: () -> Unit,
+    onReplaceChooser: () -> Unit,
     onApplySpec: (Int, Int, PixelFormat, Boolean) -> Unit,
     onRevert: () -> Unit,
 ) {
@@ -783,11 +1105,30 @@ private fun LogoInspectorDialog(
         mutableStateOf(entry.spec?.pixelFormat ?: PixelFormat.BGRA)
     }
     var applyMatching by remember { mutableStateOf(false) }
+    var scale by remember(entry.index) { mutableFloatStateOf(1f) }
+    var offset by remember(entry.index) { mutableStateOf(Offset.Zero) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text("Inspeksi Logo #${entry.index}")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Inspeksi Logo #${entry.index}")
+                if (entry.spec != null) {
+                    IconButton(
+                        onClick = {
+                            onLoadFullRes()
+                            scale = if (scale > 1.05f) 1f else 2f
+                            if (scale == 1f) offset = Offset.Zero
+                        },
+                    ) {
+                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom full resolution")
+                    }
+                }
+            }
         },
         text = {
             Column(
@@ -799,7 +1140,32 @@ private fun LogoInspectorDialog(
                         .fillMaxWidth()
                         .aspectRatio(16f / 10f)
                         .clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .pointerInput(entry.index) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    onLoadFullRes()
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 2.5f
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(entry.index) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                                if (nextScale > 1.05f) {
+                                    onLoadFullRes()
+                                    offset += pan
+                                } else {
+                                    offset = Offset.Zero
+                                }
+                                scale = nextScale
+                            }
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     if (preview != null) {
@@ -807,7 +1173,14 @@ private fun LogoInspectorDialog(
                             bitmap = preview.asImageBitmap(),
                             contentDescription = "Preview #${entry.index}",
                             contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                },
                         )
                     } else {
                         Text(
@@ -819,36 +1192,52 @@ private fun LogoInspectorDialog(
                 }
 
                 Text(
-                    text = "SHA-256: ${entry.rawSha256.take(16)}… · Raw ${entry.rawByteSize} B · Zlib ${entry.compressedBytes.size} B",
+                    text = "Pinch/double-tap untuk zoom · Zoom: ${String.format(Locale.US, "%.1f×", scale)}\n" +
+                        "SHA-256: ${entry.rawSha256.take(24)}…\n" +
+                        "Raw: ${entry.rawByteSize} B · Zlib: ${entry.compressedBytes.size} B (asli ${entry.originalCompressedSize} B)",
                     fontFamily = Ax1MonoFamily,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     FilledTonalButton(
                         onClick = onReplaceGallery,
                         enabled = entry.spec != null,
-                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text("Galeri")
                     }
                     OutlinedButton(
                         onClick = onReplaceFiles,
                         enabled = entry.spec != null,
-                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     ) {
                         Text("File")
+                    }
+                    OutlinedButton(
+                        onClick = onReplaceChooser,
+                        enabled = entry.spec != null,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text("Chooser")
                     }
                 }
 
                 if (entry.spec != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onSavePng, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Download, null, Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
                             Text("Ekspor PNG")
                         }
                         if (entry.isModified) {
                             OutlinedButton(onClick = onRevert, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.Rounded.Restore, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text("Revert")
                             }
                         }
@@ -864,7 +1253,7 @@ private fun LogoInspectorDialog(
 
                 if (candidates.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        candidates.take(4).forEach { cand ->
+                        candidates.take(6).forEach { cand ->
                             FilterChip(
                                 selected = widthText == cand.width.toString() &&
                                     heightText == cand.height.toString() &&
