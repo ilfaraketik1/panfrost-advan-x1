@@ -159,39 +159,6 @@ npm start
 
 Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linux/x86_64/*`).
 
-## Build APK & Publikasi Release via GitHub Actions
-
-Alur CI dipisah menjadi **dua workflow**:
-
-### 1. Build APK — [`.github/workflows/android-apk.yml`](.github/workflows/android-apk.yml)
-
-Khusus membangun APK dan mengunggah artifact (permission `contents: read`, **tidak** membuat GitHub Release):
-
-- Berjalan otomatis saat `push` ke `main` (perubahan pada `apk/**`, manifest payload, atau workflow), pada `pull_request`, atau manual lewat **Actions → Android APK (AX1 DRIVER) → Run workflow**.
-- Tahapan otomatis:
-  1. Mengunduh & memverifikasi SHA-256 `mesa-advan-x1.zip` dari `https://github.com/ilfaraketik1/mesa-advan-x1/releases/download/advan-x1-latest` (URL dipatok langsung ke tag `advan-x1-latest` dan difilter hanya ke entri `mesa-advan-x1.zip`).
-  2. Mengunduh & memverifikasi SHA-256 arsip serta 6 checksum library delta dari `ilfaraketik1/advan-x1-payload-r54` (input opsional: `r54_payload_tag`, default `r54p1-latest`).
-  3. Menyiapkan biner `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) serta mengompilasi (dengan cache) biner statis `e2fsck`, `resize2fs`, dan `tune2fs` memakai cross-compiler Bootlin `aarch64-musl`.
-  4. Menjalankan `gradle --no-daemon assembleRelease` (JDK 17, Android SDK 35, Gradle 8.9).
-  5. Menandatangani APK memakai secret **`SIGNING_KEY`** (Base64 keystore), **`KEY_STORE_PASSWORD`**, **`KEY_ALIAS`** (opsional), dan **`KEY_PASSWORD`** (opsional); jika `SIGNING_KEY` kosong, fallback ke debug keystore.
-  6. Mengunggah artifact **`AX1-DRIVER-APK`** (`AX1-DRIVER.apk` + `SHA256SUMS.txt`).
-
-### 2. Publish Public Release — [`.github/workflows/release-public.yml`](.github/workflows/release-public.yml)
-
-Satu-satunya workflow yang menerbitkan **GitHub Release publik** (permission `contents: write`, `actions: read`):
-
-- Berjalan otomatis saat `push` tag `v*` atau manual lewat **Actions → Publish Public Release (AX1 DRIVER) → Run workflow**.
-- Mengunduh artifact `AX1-DRIVER-APK` dari run sukses terbaru `android-apk.yml` (atau `run_id` tertentu), memverifikasi `SHA256SUMS.txt`, dan memeriksa sertifikat APK jika `apksigner` tersedia.
-- Menggunakan `fetch-depth: 0` dan membuat **deskripsi rilis otomatis** (`release-notes.md`) yang berisi:
-  - Link unduhan langsung `AX1-DRIVER.apk` (beserta ukuran file) dan `SHA256SUMS.txt`.
-  - Daftar lengkap **5 alat terintegrasi**.
-  - **Changelog otomatis** dari riwayat commit sejak tag sebelumnya (atau 15 commit terbaru bila belum ada tag pembanding).
-  - Detail build (target perangkat, SELinux, nomor run sumber, short commit SHA, SHA-256 APK).
-  - **Catatan rilis tambahan** opsional dari input `notes`.
-  - Kredit lengkap (termasuk `@Anomali1304`) dan catatan backup/verifikasi checksum.
-
-Input manual pada `release-public.yml`: `release_tag` (default `latest`), `release_title` (default `AX1 DRIVER (Advan X1)`), `run_id` (opsional), `prerelease` (`false`), `make_latest` (`true`), dan `notes` (opsional).
-
 ## Endpoint API
 
 | Method | Endpoint | Fungsi |
