@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -102,6 +103,8 @@ import com.driver.ax1.core.R54Patcher
 import com.driver.ax1.core.RefreshPatcher
 import com.driver.ax1.core.VendorPartitionDetector
 import com.driver.ax1.core.VendorPartitionInfo
+import com.dtb.editor.ui.DtbEditorHost
+import com.splash.logo.ui.TheLogoHost
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -135,7 +138,7 @@ private val LightPalette = lightColorScheme(
     outline = Color(0xFFDCDCE0),
 )
 
-private enum class DriverPage { MESA, R54, OC_PANEL }
+private enum class DriverPage { MESA, R54, OC_PANEL, LOGO, DTB }
 
 private data class OcPreset(val label: String, val hz: IntArray)
 
@@ -164,6 +167,8 @@ private const val DEFAULT_R54_OUTPUT = "vendor_advan_x1_r54p1.img"
 private const val MESA_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
 private const val R54_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/advan-x1-payload-r54"
 private const val PATCHER_REPO_URL = "https://github.com/ilfaraketik1/panfrost-advan-x1"
+private const val THE_LOGO_REPO_URL = "https://github.com/Anomali1304/The_Logo"
+private const val DTB_EDITOR_REPO_URL = "https://github.com/Anomali1304/DTB_Editor"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -251,6 +256,7 @@ private fun PatcherScreen(
         DriverPage.MESA -> DEFAULT_MESA_OUTPUT
         DriverPage.R54 -> DEFAULT_R54_OUTPUT
         DriverPage.OC_PANEL -> buildOcOutputFilename(ocSlotMode, ocSlots)
+        DriverPage.LOGO, DriverPage.DTB -> DEFAULT_MESA_OUTPUT
     }
 
     val pickInputLauncher = rememberLauncherForActivityResult(
@@ -446,85 +452,130 @@ private fun PatcherScreen(
     }
 
     val scrollState = rememberScrollState()
+    val tabScrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(scrollState)
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .background(MaterialTheme.colorScheme.background),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = context.getString(R.string.title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = "com.driver.ax1",
-                    fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { settingsOpen = true }) {
-                Icon(
-                    imageVector = Icons.Filled.Settings,
-                    contentDescription = "Pengaturan",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
-            }
-        }
-
-        // Page Switcher
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = context.getString(R.string.title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = "com.driver.ax1",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { settingsOpen = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Pengaturan",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
+            }
+
+            // Page Switcher (5 integrated tools)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                TabButton(
-                    label = "Mesa Panfrost",
-                    selected = activePage == DriverPage.MESA,
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                    onClick = { activePage = DriverPage.MESA },
-                )
-                TabButton(
-                    label = "Mali r54p1",
-                    selected = activePage == DriverPage.R54,
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                    onClick = { activePage = DriverPage.R54 },
-                )
-                TabButton(
-                    label = "OC Panel",
-                    selected = activePage == DriverPage.OC_PANEL,
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                    onClick = { activePage = DriverPage.OC_PANEL },
-                )
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(tabScrollState)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TabButton(
+                        label = "Mesa Panfrost",
+                        selected = activePage == DriverPage.MESA,
+                        enabled = !busy,
+                        onClick = { activePage = DriverPage.MESA },
+                    )
+                    TabButton(
+                        label = "Mali r54p1",
+                        selected = activePage == DriverPage.R54,
+                        enabled = !busy,
+                        onClick = { activePage = DriverPage.R54 },
+                    )
+                    TabButton(
+                        label = "OC Panel",
+                        selected = activePage == DriverPage.OC_PANEL,
+                        enabled = !busy,
+                        onClick = { activePage = DriverPage.OC_PANEL },
+                    )
+                    TabButton(
+                        label = "Boot Logo",
+                        selected = activePage == DriverPage.LOGO,
+                        enabled = !busy,
+                        onClick = { activePage = DriverPage.LOGO },
+                    )
+                    TabButton(
+                        label = "DTB Editor",
+                        selected = activePage == DriverPage.DTB,
+                        enabled = !busy,
+                        onClick = { activePage = DriverPage.DTB },
+                    )
+                }
             }
         }
 
-        Text(
-            text = context.getString(
-                when (activePage) {
-                    DriverPage.MESA -> R.string.subtitle
-                    DriverPage.R54 -> R.string.subtitle_r54
-                    DriverPage.OC_PANEL -> R.string.subtitle_oc
-                },
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        when (activePage) {
+            DriverPage.LOGO -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    TheLogoHost(isDark = isDark)
+                }
+            }
+            DriverPage.DTB -> {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                ) {
+                    DtbEditorHost(isDark = isDark)
+                }
+            }
+            else -> {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(scrollState)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = context.getString(
+                            when (activePage) {
+                                DriverPage.MESA -> R.string.subtitle
+                                DriverPage.R54 -> R.string.subtitle_r54
+                                DriverPage.OC_PANEL -> R.string.subtitle_oc
+                                else -> R.string.subtitle
+                            },
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
 
-        if (activePage == DriverPage.OC_PANEL) {
+                    if (activePage == DriverPage.OC_PANEL) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(14.dp),
@@ -1452,6 +1503,9 @@ private fun PatcherScreen(
                     .height(260.dp),
             )
         }
+            }
+        }
+        }
     }
 
     if (settingsOpen) {
@@ -1684,6 +1738,16 @@ private fun SettingsDialog(
                             linkText = "advan-x1-payload-r54",
                             onClick = { uriHandler.openUri(R54_PAYLOAD_REPO_URL) },
                         )
+                        SettingsLinkRow(
+                            label = "Boot Logo Editor",
+                            linkText = "Anomali1304/The_Logo",
+                            onClick = { uriHandler.openUri(THE_LOGO_REPO_URL) },
+                        )
+                        SettingsLinkRow(
+                            label = "DTB Editor",
+                            linkText = "Anomali1304/DTB_Editor",
+                            onClick = { uriHandler.openUri(DTB_EDITOR_REPO_URL) },
+                        )
                     }
                 }
 
@@ -1716,6 +1780,12 @@ private fun SettingsDialog(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         CreditPersonRow(handle = "@jesterface12", name = "jester")
                         CreditPersonRow(handle = "@ImNotFatherDwag", name = "Langit")
+                        CreditPersonRow(handle = "@Anomali1304", name = "Iya, ada apa?")
+                        Text(
+                            text = "Tool Boot Logo & DTB Cluster: @Anomali1304 (Iya, ada apa?)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

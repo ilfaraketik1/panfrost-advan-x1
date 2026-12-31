@@ -1,0 +1,72 @@
+package com.splash.logo.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Material 3 Teal Fallback Palette (used on Android < 12; Android 12+ uses Monet dynamic color)
+val TealLightPrimary = Color(0xFF006A6A)
+val TealLightOnPrimary = Color(0xFFFFFFFF)
+val TealLightPrimaryContainer = Color(0xFF9CF1F0)
+val TealLightOnPrimaryContainer = Color(0xFF002020)
+
+val TealLightSecondary = Color(0xFF4A6363)
+val TealLightOnSecondary = Color(0xFFFFFFFF)
+val TealLightSecondaryContainer = Color(0xFFCCE8E7)
+val TealLightOnSecondaryContainer = Color(0xFF051F1F)
+
+val TealLightTertiary = Color(0xFF4B607C)
+val TealLightOnTertiary = Color(0xFFFFFFFF)
+val TealLightTertiaryContainer = Color(0xFFD3E4FF)
+val TealLightOnTertiaryContainer = Color(0xFF041C35)
+
+val TealLightError = Color(0xFFBA1A1A)
+val TealLightOnError = Color(0xFFFFFFFF)
+val TealLightErrorContainer = Color(0xFFFFDAD6)
+val TealLightOnErrorContainer = Color(0xFF410002)
+
+val TealLightBackground = Color(0xFFF4FBF9)
+val TealLightOnBackground = Color(0xFF161D1D)
+val TealLightSurface = Color(0xFFF4FBF9)
+val TealLightOnSurface = Color(0xFF161D1D)
+val TealLightSurfaceVariant = Color(0xFFDAE5E4)
+val TealLightOnSurfaceVariant = Color(0xFF3F4948)
+val TealLightOutline = Color(0xFF6F7979)
+val TealLightOutlineVariant = Color(0xFFBEC9C8)
+val TealLightSurfaceContainerLowest = Color(0xFFFFFFFF)
+val TealLightSurfaceContainerLow = Color(0xFFEFF5F3)
+val TealLightSurfaceContainer = Color(0xFFE9EFED)
+val TealLightSurfaceContainerHigh = Color(0xFFE3EAE8)
+val TealLightSurfaceContainerHighest = Color(0xFFDDE4E2)
+
+val TealDarkPrimary = Color(0xFF80D5D4)
+val TealDarkOnPrimary = Color(0xFF003737)
+val TealDarkPrimaryContainer = Color(0xFF004F4F)
+val TealDarkOnPrimaryContainer = Color(0xFF9CF1F0)
+
+val TealDarkSecondary = Color(0xFFB0CCCB)
+val TealDarkOnSecondary = Color(0xFF1B3534)
+val TealDarkSecondaryContainer = Color(0xFF324B4B)
+val TealDarkOnSecondaryContainer = Color(0xFFCCE8E7)
+
+val TealDarkTertiary = Color(0xFFB3C8E8)
+val TealDarkOnTertiary = Color(0xFF1C314B)
+val TealDarkTertiaryContainer = Color(0xFF334863)
+val TealDarkOnTertiaryContainer = Color(0xFFD3E4FF)
+
+val TealDarkError = Color(0xFFFFB4AB)
+val TealDarkOnError = Color(0xFF690005)
+val TealDarkErrorContainer = Color(0xFF93000A)
+val TealDarkOnErrorContainer = Color(0xFFFFDAD6)
+
+val TealDarkBackground = Color(0xFF0E1514)
+val TealDarkOnBackground = Color(0xFFDDE4E2)
+val TealDarkSurface = Color(0xFF0E1514)
+val TealDarkOnSurface = Color(0xFFDDE4E2)
+val TealDarkSurfaceVariant = Color(0xFF3F4948)
+val TealDarkOnSurfaceVariant = Color(0xFFBEC9C8)
+val TealDarkOutline = Color(0xFF899392)
+val TealDarkOutlineVariant = Color(0xFF3F4948)
+val TealDarkSurfaceContainerLowest = Color(0xFF090F0F)
+val TealDarkSurfaceContainerLow = Color(0xFF161D1D)
+val TealDarkSurfaceContainer = Color(0xFF1A2121)
+val TealDarkSurfaceContainerHigh = Color(0xFF252B2B)
+val TealDarkSurfaceContainerHighest = Color(0xFF2F3636)

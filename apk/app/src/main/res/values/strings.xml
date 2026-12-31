@@ -9,4 +9,48 @@
     <string name="subtitle_oc">Ubah mode refresh rate panel ICNL9922 (BOE678) pada vendor_boot.img v4 Advan X1 (3 slot, 4 slot, atau 5 slot, rentang 5–165 Hz). Semua proses berjalan lokal di HP.</string>
     <string name="patch_oc">Patch vendor_boot.img (OC Panel)</string>
     <string name="patching">Memproses…</string>
+
+    <!-- The Logo (MediaTek Boot Logo Editor) -->
+    <string name="subtitle_mtk_editor">MediaTek Boot Logo Editor</string>
+
+    <!-- DTB Editor (MT6789 vendor_boot CPU & DTS) -->
+    <string name="no_cpu_nodes_detected">No CPU nodes detected in this Device Tree.</string>
+    <string name="cpu_topology_title">CPU Topology</string>
+    <string name="cpu_controller_label">Cpufreq controller: %1$s (%2$d slots CSRAM)</string>
+    <string name="quick_presets">Topology Presets</string>
+    <string name="core_to_cluster_assignment">CPU Cluster Mapping</string>
+    <string name="capacity_info">Capacity represents the performance rating of the core.</string>
+    <string name="auto_calculate_capacities">Auto-Calculate</string>
+    <string name="cluster_slot_selector_label">Performance Controller Slots</string>
+    <string name="slot_freq_info_title">Frequency Ranges (CSRAM Slots):</string>
+    <string name="slot_freq_info">• 0x11bc10 : 500 – 2000 MHz\n• 0x11bd30 : 725 – 2200 MHz\n• 0x11be50 : 450 – 1540 MHz</string>
+    <string name="cluster_index_label">Cluster %1$d:</string>
+    <string name="automatic_slot">Automatic (%1$s)</string>
+    <string name="automatic">Automatic</string>
+    <string name="preview_topology_title">Topology Preview</string>
+    <string name="empty_cluster_label">(empty)</string>
+    <string name="apply_to_dts">Apply Topology</string>
+    <string name="apply_fix_errors">Resolve Conflicts</string>
+    <string name="editor_info">%1$d lines</string>
+    <string name="dts_search_placeholder">Search in DTS…</string>
+    <string name="dts_search_results_count">%1$d / %2$d</string>
+    <string name="dts_search_no_results">0 matches</string>
+    <string name="dts_search_action">Search</string>
+    <string name="dts_search_previous">Previous match</string>
+    <string name="dts_search_next">Next match</string>
+    <string name="dts_search_close">Close search</string>
+    <string name="dts_search_match_case">Match case</string>
+    <string name="dts_word_wrap">Toggle word wrap</string>
+    <string name="dts_format_syntax">Align &amp; format syntax</string>
+    <string name="dts_syntax_formatted">Syntax aligned</string>
+    <string name="dts_syntax_already_aligned">Syntax is already aligned</string>
+    <string name="dts_go_to_line">Go to line</string>
+    <string name="dts_go_to_line_hint">Line number (1–%1$d)</string>
+    <string name="dts_jump_action">Jump</string>
+    <string name="dts_cancel_action">Cancel</string>
+    <string name="dts_insert_line">Insert Line</string>
+    <string name="dts_delete_line">Delete Line</string>
+    <string name="dts_copy_line">Copy Line</string>
+    <string name="dts_done_editing">Done</string>
+    <string name="import_vb">Import Vendor Boot Image</string>
 </resources>

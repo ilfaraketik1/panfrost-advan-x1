@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import R54PatcherPage from "./R54PatcherPage.tsx";
 import RefreshPatcherPage from "./RefreshPatcherPage.tsx";
+import LogoEditorPage from "./LogoEditorPage.tsx";
+import DtbEditorPage from "./DtbEditorPage.tsx";
 import {
   EROFS_COMPRESSORS,
   type ErofsCompressor,
@@ -21,7 +23,7 @@ import {
   suggestOutputName as buildOutputName,
 } from "./shared.ts";
 
-type ActivePage = "mesa" | "r54" | "refresh";
+type ActivePage = "mesa" | "r54" | "refresh" | "logo" | "dtb";
 
 type LoaderMode = "side_by_side" | "panvk" | "full_mesa";
 
@@ -106,6 +108,8 @@ function getInitialPage(): ActivePage {
   if (typeof window !== "undefined") {
     if (window.location.hash === "#r54") return "r54";
     if (window.location.hash === "#refresh") return "refresh";
+    if (window.location.hash === "#logo") return "logo";
+    if (window.location.hash === "#dtb") return "dtb";
   }
   return "mesa";
 }
@@ -151,6 +155,8 @@ export default function App() {
     const onHashChange = () => {
       if (window.location.hash === "#r54") setActivePage("r54");
       else if (window.location.hash === "#refresh") setActivePage("refresh");
+      else if (window.location.hash === "#logo") setActivePage("logo");
+      else if (window.location.hash === "#dtb") setActivePage("dtb");
       else setActivePage("mesa");
     };
     window.addEventListener("hashchange", onHashChange);
@@ -159,7 +165,16 @@ export default function App() {
 
   const switchPage = (page: ActivePage) => {
     setActivePage(page);
-    const hash = page === "r54" ? "#r54" : page === "refresh" ? "#refresh" : "#mesa";
+    const hash =
+      page === "r54"
+        ? "#r54"
+        : page === "refresh"
+          ? "#refresh"
+          : page === "logo"
+            ? "#logo"
+            : page === "dtb"
+              ? "#dtb"
+              : "#mesa";
     window.history.replaceState(null, "", hash);
   };
 
@@ -372,42 +387,31 @@ export default function App() {
 
         {/* Page Navigation */}
         <nav
-          aria-label="Pilih patcher"
-          className="grid grid-cols-3 gap-1 bg-panel border border-border rounded-lg p-1"
+          aria-label="Pilih tool"
+          className="flex gap-1 bg-panel border border-border rounded-lg p-1 overflow-x-auto"
         >
-          <button
-            type="button"
-            onClick={() => switchPage("mesa")}
-            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-              activePage === "mesa"
-                ? "bg-accent text-accent-fg font-semibold"
-                : "text-muted hover:text-fg hover:bg-entry-bg"
-            }`}
-          >
-            Mesa Panfrost
-          </button>
-          <button
-            type="button"
-            onClick={() => switchPage("r54")}
-            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-              activePage === "r54"
-                ? "bg-accent text-accent-fg font-semibold"
-                : "text-muted hover:text-fg hover:bg-entry-bg"
-            }`}
-          >
-            Mali r54p1
-          </button>
-          <button
-            type="button"
-            onClick={() => switchPage("refresh")}
-            className={`px-2 sm:px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
-              activePage === "refresh"
-                ? "bg-accent text-accent-fg font-semibold"
-                : "text-muted hover:text-fg hover:bg-entry-bg"
-            }`}
-          >
-            OC Panel (Hz)
-          </button>
+          {(
+            [
+              ["mesa", "Mesa Panfrost"],
+              ["r54", "Mali r54p1"],
+              ["refresh", "OC Panel (Hz)"],
+              ["logo", "Boot Logo"],
+              ["dtb", "DTB Editor"],
+            ] as Array<[ActivePage, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => switchPage(id)}
+              className={`flex-1 whitespace-nowrap px-3 py-1.5 rounded-md text-xs sm:text-sm font-medium transition-colors cursor-pointer ${
+                activePage === id
+                  ? "bg-accent text-accent-fg font-semibold"
+                  : "text-muted hover:text-fg hover:bg-entry-bg"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </nav>
 
         <div className={activePage === "mesa" ? "contents" : "hidden"}>
@@ -820,6 +824,14 @@ export default function App() {
         <div className={activePage === "refresh" ? "contents" : "hidden"}>
           <RefreshPatcherPage />
         </div>
+
+        <div className={activePage === "logo" ? "contents" : "hidden"}>
+          <LogoEditorPage />
+        </div>
+
+        <div className={activePage === "dtb" ? "contents" : "hidden"}>
+          <DtbEditorPage />
+        </div>
       </div>
 
       {/* Settings Dialog */}
@@ -924,11 +936,34 @@ export default function App() {
                     advan-x1-payload-r54
                   </a>
                 </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">Boot Logo Editor</span>
+                  <a
+                    href="https://github.com/Anomali1304/The_Logo"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-fg hover:underline"
+                  >
+                    Anomali1304/The_Logo
+                  </a>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted">DTB Editor</span>
+                  <a
+                    href="https://github.com/Anomali1304/DTB_Editor"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-fg hover:underline"
+                  >
+                    Anomali1304/DTB_Editor
+                  </a>
+                </div>
               </div>
               <div className="border-t border-border/70 pt-2 text-xs text-muted leading-relaxed">
                 <span className="text-fg/90 font-semibold">Special thanks:</span>{" "}
                 <span className="font-mono text-fg/90">@jesterface12</span> (jester) ·{" "}
-                <span className="font-mono text-fg/90">@ImNotFatherDwag</span> (Langit)
+                <span className="font-mono text-fg/90">@ImNotFatherDwag</span> (Langit) ·{" "}
+                <span className="font-mono text-fg/90">@Anomali1304</span> (Iya, ada apa?) — Tool Boot Logo &amp; DTB Cluster
               </div>
             </div>
 

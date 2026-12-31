@@ -54,6 +54,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve android-apk.yml run and download artifact
         env:
@@ -75,6 +77,10 @@ jobs:
             echo "ERROR: Belum ada run sukses dari android-apk.yml. Jalankan workflow 'Android APK (AX1 DRIVER)' terlebih dahulu atau isi input run_id." >&2
             exit 1
           fi
+          SOURCE_HEAD_SHA="$(gh run view "${RUN_ID}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --json headSha \
+            --jq '.headSha // empty' || true)"
           echo "Mengunduh artifact AX1-DRIVER-APK dari run #${RUN_ID}..."
           rm -rf dist-release
           mkdir -p dist-release
@@ -82,7 +88,10 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --name "AX1-DRIVER-APK" \
             --dir dist-release
-          echo "SOURCE_RUN_ID=${RUN_ID}" >> "${GITHUB_ENV}"
+          {
+            echo "SOURCE_RUN_ID=${RUN_ID}"
+            echo "SOURCE_HEAD_SHA=${SOURCE_HEAD_SHA}"
+          } >> "${GITHUB_ENV}"
           ls -lh dist-release
 
       - name: Verify APK integrity & checksum
@@ -140,29 +149,69 @@ jobs:
             IS_LATEST="false"
           fi
 
+          TARGET_REF="HEAD"
+          if [[ -n "${SOURCE_HEAD_SHA:-}" ]] && git cat-file -e "${SOURCE_HEAD_SHA}^{commit}" 2>/dev/null; then
+            TARGET_REF="${SOURCE_HEAD_SHA}"
+          fi
+          TARGET_SHORT_SHA="$(git rev-parse --short "${TARGET_REF}" 2>/dev/null || echo "unknown")"
+
+          PREV_TAG="$(git tag --sort=-creatordate | grep -vxF "${RELEASE_TAG}" | head -n1 || true)"
+          if [[ -n "${PREV_TAG}" ]] && git merge-base --is-ancestor "${PREV_TAG}" "${TARGET_REF}" 2>/dev/null; then
+            CHANGELOG_RANGE="${PREV_TAG}..${TARGET_REF}"
+            CHANGELOG_LABEL="Perubahan sejak \`${PREV_TAG}\`"
+          else
+            CHANGELOG_RANGE="${TARGET_REF}"
+            CHANGELOG_LABEL="15 commit terbaru"
+          fi
+
+          CHANGELOG_LINES="$(git log "${CHANGELOG_RANGE}" \
+            --no-merges \
+            --max-count=15 \
+            --grep='\[skip ci\]' --invert-grep \
+            --pretty=format:'- %s (`%h`)' || true)"
+          if [[ -z "${CHANGELOG_LINES}" ]]; then
+            CHANGELOG_LINES="- Pembaruan build APK \`#${SOURCE_RUN_ID}\` (\`${TARGET_SHORT_SHA}\`)."
+          fi
+
+          RELEASE_DATE_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
           {
-            echo "APK **AX1 DRIVER** (\`com.driver.ax1\`, \`arm64-v8a\`) — rilis publik **${RELEASE_TAG}**."
+            echo "APK **AX1 DRIVER** (\`com.driver.ax1\`, \`arm64-v8a\`) — rilis publik **${RELEASE_TAG}** (${RELEASE_DATE_UTC})."
             echo ""
             echo "### Unduhan Langsung (Publik)"
             echo "- **AX1-DRIVER.apk** (${APK_SIZE}): https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/AX1-DRIVER.apk"
             echo "- **SHA256SUMS.txt**: https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/SHA256SUMS.txt"
             echo ""
-            echo "### Detail Build"
-            echo "- **Target**: Advan X1 (\`MT6789H / Mali-G57 MC2 r0p1 0x9093\`, EROFS raw)"
-            echo "- **Payload Mesa Panfrost & PanVK**: \`ilfaraketik1/mesa-advan-x1\`"
-            echo "- **Payload Mali-G57 r54p1**: \`ilfaraketik1/advan-x1-payload-r54\` (6 aturan SELinux \`same_process_hal_file\`)"
-            echo "- **SELinux**: \`u:object_r:same_process_hal_file:s0\` (cegah denial \`unlabeled:s0\` pada \`surfaceflinger\` / \`gralloc\`)"
-            echo "- **Sumber build run**: \`#${SOURCE_RUN_ID}\`"
-            echo "- **SHA-256 APK**: \`${APK_SHA256}\`"
+            echo "### Alat Terintegrasi"
+            echo "- **Mesa Panfrost & PanVK** — patch \`vendor.img\` (EROFS / ext4 raw) dari \`ilfaraketik1/mesa-advan-x1\` (\`advan-x1-latest\`)"
+            echo "- **Mali-G57 r54p1** — upgrade driver r38p1 → r54p1 + opsi GPU spoof (G57 MC2 Default / G720 / G925) dari \`ilfaraketik1/advan-x1-payload-r54\`"
+            echo "- **OC Panel (Hz)** — patch refresh rate panel ICNL9922 (BOE678) pada \`vendor_boot.img\` v4 (3/4/5 slot, 5–165 Hz)"
+            echo "- **Boot Logo Editor** — inspect, ganti gambar, ekspor PNG, dan rebuild \`logo.img\` MTK (dari \`Anomali1304/The_Logo\`)"
+            echo "- **DTB Editor** — edit topologi cluster CPU, slot CSRAM, kapasitas EAS, dan DTS pada \`vendor_boot.img\` v3/v4 MT6789 (dari \`Anomali1304/DTB_Editor\`)"
             echo ""
-            echo "### Catatan Penting"
-            echo "- Selalu backup \`vendor.img\` dan \`vbmeta.img\` stok sebelum flashing."
-            echo "- Nonaktifkan modul GPU bentrok (mis. \`mali_panfrost_vk13\`) sebelum boot dengan Mali r54p1."
+            echo "### ${CHANGELOG_LABEL}"
+            printf '%s\n' "${CHANGELOG_LINES}"
             if [[ -n "${EXTRA_NOTES}" ]]; then
               echo ""
-              echo "### Catatan Rilis"
+              echo "### Catatan Rilis Tambahan"
               printf '%s\n' "${EXTRA_NOTES}"
             fi
+            echo ""
+            echo "### Detail Build"
+            echo "- **Target**: Advan X1 (\`MT6789H / Mali-G57 MC2 r0p1 0x9093\`, EROFS / ext4 raw)"
+            echo "- **SELinux**: \`u:object_r:same_process_hal_file:s0\`"
+            echo "- **Sumber build run**: \`#${SOURCE_RUN_ID}\`"
+            echo "- **Commit**: \`${TARGET_SHORT_SHA}\`"
+            echo "- **SHA-256 APK**: \`${APK_SHA256}\`"
+            echo ""
+            echo "### Kredit"
+            echo "- **@jesterface12** (jester)"
+            echo "- **@ImNotFatherDwag** (Langit)"
+            echo "- **@Anomali1304** (Iya, ada apa?) — Tool Boot Logo & DTB Cluster"
+            echo ""
+            echo "### Catatan Penting"
+            echo "- Selalu backup \`vendor.img\`, \`vendor_boot.img\`, \`logo.img\`, dan \`vbmeta.img\` stok sebelum flashing."
+            echo "- Nonaktifkan modul GPU bentrok (mis. \`mali_panfrost_vk13\`) sebelum boot dengan Mali r54p1."
             echo ""
             echo "### Verifikasi Checksum"
             echo '```sh'
