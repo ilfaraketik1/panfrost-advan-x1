@@ -11,6 +11,6 @@
   "vendor_mount": "erofs read-only (systemless overlay required)",
   "overlay_included": true,
   "tag": "advan-x1-latest",
-  "source_run_id": "52435014052",
+  "source_run_id": "52940852801",
   "repository": "ilfaraketik1/mesa-advan-x1"
 }
