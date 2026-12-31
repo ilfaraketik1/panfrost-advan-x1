@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.FlashOn
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -92,14 +94,57 @@ import java.util.Locale
 
 private data class DtbClusterPreset(val label: String, val sizes: List<Int>)
 
-private val DTB_PRESETS = listOf(
-    DtbClusterPreset("6+2 (Stok)", listOf(6, 2)),
-    DtbClusterPreset("4+4", listOf(4, 4)),
-    DtbClusterPreset("4+2+2", listOf(4, 2, 2)),
-    DtbClusterPreset("1+2+5", listOf(1, 2, 5)),
-    DtbClusterPreset("2+2+2+2", listOf(2, 2, 2, 2)),
-    DtbClusterPreset("8 (Single)", listOf(8)),
-)
+private fun getDtbPresetsForCores(totalCores: Int): List<DtbClusterPreset> = when (totalCores) {
+    8 -> listOf(
+        DtbClusterPreset("6+2 (Stock)", listOf(6, 2)),
+        DtbClusterPreset("4+4 (Balanced)", listOf(4, 4)),
+        DtbClusterPreset("4+2+2 (Tri-Cluster)", listOf(4, 2, 2)),
+        DtbClusterPreset("3+3+2 (Tri Balanced)", listOf(3, 3, 2)),
+        DtbClusterPreset("2+4+2 (Tri Efficiency)", listOf(2, 4, 2)),
+        DtbClusterPreset("2+2+2+2 (Quad Shared)", listOf(2, 2, 2, 2)),
+        DtbClusterPreset("4+2+1+1 (Quad Shared)", listOf(4, 2, 1, 1)),
+        DtbClusterPreset("8 (Mono-Cluster Big)", listOf(8)),
+        DtbClusterPreset("2+3+3 (Tri-Cluster)", listOf(2, 3, 3)),
+        DtbClusterPreset("1+3+4 (Tri-Cluster)", listOf(1, 3, 4)),
+        DtbClusterPreset("1+5+2 (Tri-Cluster)", listOf(1, 5, 2)),
+        DtbClusterPreset("1+2+5 (Tri-Cluster)", listOf(1, 2, 5)),
+        DtbClusterPreset("2+2+4 (Tri-Cluster)", listOf(2, 2, 4)),
+        DtbClusterPreset("4+3+1 (Tri-Cluster)", listOf(4, 3, 1)),
+    )
+    6 -> listOf(
+        DtbClusterPreset("4+2", listOf(4, 2)),
+        DtbClusterPreset("2+2+2", listOf(2, 2, 2)),
+        DtbClusterPreset("3+3", listOf(3, 3)),
+    )
+    4 -> listOf(
+        DtbClusterPreset("2+2", listOf(2, 2)),
+        DtbClusterPreset("4", listOf(4)),
+        DtbClusterPreset("1+1+1+1", listOf(1, 1, 1, 1)),
+    )
+    else -> listOf(DtbClusterPreset("$totalCores (Single)", listOf(totalCores)))
+}
+
+private fun csramFreqRange(slotAddr: Long): String? {
+    val hex = slotAddr.toString(16).lowercase(Locale.US)
+    return when {
+        hex.endsWith("bc10") -> "500–2000 MHz"
+        hex.endsWith("be50") -> "450–1540 MHz"
+        hex.endsWith("bd30") -> "725–2200 MHz"
+        else -> null
+    }
+}
+
+private fun csramSlotDropdownLabel(slotAddr: Long): String {
+    val hex = "0x${slotAddr.toString(16).lowercase(Locale.US)}"
+    val freq = csramFreqRange(slotAddr)
+    return if (freq != null) "$freq ($hex)" else hex
+}
+
+private fun csramSlotButtonLabel(chosenSlot: Long?, resolvedSlot: Long?): String {
+    val target = chosenSlot ?: resolvedSlot ?: return "Auto"
+    val freq = csramFreqRange(target) ?: "0x${target.toString(16).lowercase(Locale.US)}"
+    return if (chosenSlot != null) freq else "Auto · $freq"
+}
 
 private fun autoTuneCoreCapacities(
     cores: List<CpuCoreDetail>,
@@ -273,6 +318,25 @@ fun Ax1DtbEditorScreen(
             }
         }
         clusterCount = sizes.size
+
+        // Pre-seed CSRAM slots for mono-cluster Big and 4-cluster shared-policy presets on 8-core MT6789
+        val avail = fileState?.cpuTopology?.controllerInfo?.availableSlots.orEmpty()
+        val key = sizes.joinToString("+")
+        if (totalCores == 8 && avail.isNotEmpty()) {
+            when (key) {
+                "8" -> {
+                    val matched = avail.firstOrNull { (it and 0xFFFFL) == 0xbd30L }
+                    if (matched != null) selectedSlots[0] = matched
+                }
+                "2+2+2+2", "4+2+1+1" -> {
+                    val defaults = listOf(0x11bc10L, 0x11be50L, 0x11bd30L, 0x11bd30L)
+                    defaults.forEachIndexed { cIdx, addr ->
+                        val matched = avail.firstOrNull { (it and 0xFFFFL) == (addr and 0xFFFFL) }
+                        if (matched != null) selectedSlots[cIdx] = matched
+                    }
+                }
+            }
+        }
     }
 
     val dtsLines = remember(dtsDraft) { dtsDraft.lines() }
@@ -583,18 +647,38 @@ fun Ax1DtbEditorScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = "Preset Topologi MT6789",
-                            style = MaterialTheme.typography.labelLarge,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "Preset Topologi ($totalCores Core)",
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            TextButton(
+                                onClick = {
+                                    val tuned = autoTuneCoreCapacities(cores, currentClusterConfigs)
+                                    tuned.forEach { (idx, cap) -> customCapacities[idx] = cap.toString() }
+                                    logs.add("Auto-calculate kapasitas EAS diterapkan (${tuned.size} core).")
+                                },
+                                enabled = !isProcessing && cores.isNotEmpty(),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Auto-Calculate", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                         val currentSizes = (0 until clusterCount).map { cIdx ->
                             (0 until totalCores).count { (coreAssignments[it] ?: 0) == cIdx }
                         }.filter { it > 0 }
+                        val presets = remember(totalCores) { getDtbPresetsForCores(totalCores) }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            DTB_PRESETS.forEach { preset ->
+                            presets.forEach { preset ->
                                 FilterChip(
                                     selected = currentSizes == preset.sizes,
                                     onClick = { applyPreset(preset.sizes) },
@@ -652,9 +736,13 @@ fun Ax1DtbEditorScreen(
                         val controller = open.cpuTopology.controllerInfo
                         val availableSlots = controller?.availableSlots.orEmpty()
 
-                        // Per-cluster CSRAM slot cards
+                        // Per-cluster CSRAM slot cards with MHz frequency labels
                         (0 until clusterCount).forEach { cIdx ->
                             val memberCpus = (0 until totalCores).filter { (coreAssignments[it] ?: 0) == cIdx }
+                            val memberArchs = memberCpus
+                                .mapNotNull { idx -> cores.firstOrNull { it.index == idx }?.microarch?.substringAfter(",")?.trim()?.takeIf { it.isNotEmpty() } }
+                                .distinct()
+                                .joinToString("/")
                             val chosenSlot = selectedSlots[cIdx]
                             val resolvedSlot = chosenSlot ?: previewResult?.assignedSlots?.get(cIdx)
                             val isDuplicate = resolvedSlot != null && previewResult?.duplicateSlots?.contains(resolvedSlot) == true
@@ -672,14 +760,17 @@ fun Ax1DtbEditorScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = "Cluster $cIdx (${memberCpus.size} core)",
+                                            text = "Cluster $cIdx (${memberCpus.size} core" +
+                                                (if (memberArchs.isNotEmpty()) " · $memberArchs" else "") + ")",
                                             style = MaterialTheme.typography.titleSmall,
                                         )
                                         Text(
                                             text = if (memberCpus.isEmpty()) {
                                                 "Kosong — tetapkan core di bawah"
                                             } else {
-                                                "CPU: ${memberCpus.joinToString(", ")}"
+                                                val cpuList = "CPU: ${memberCpus.joinToString(", ")}"
+                                                val addrHex = resolvedSlot?.let { " · 0x${it.toString(16).lowercase(Locale.US)}" }.orEmpty()
+                                                cpuList + addrHex
                                             },
                                             fontFamily = Ax1MonoFamily,
                                             style = MaterialTheme.typography.labelSmall,
@@ -695,19 +786,27 @@ fun Ax1DtbEditorScreen(
                                     }
 
                                     Column(horizontalAlignment = Alignment.End) {
-                                        OutlinedButton(
+                                        FilledTonalButton(
                                             onClick = { slotMenuCluster = cIdx },
                                             enabled = availableSlots.isNotEmpty() && !isProcessing,
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            shape = MaterialTheme.shapes.small,
                                         ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Speed,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
                                             Text(
-                                                text = when {
-                                                    chosenSlot != null -> "0x${chosenSlot.toString(16)}"
-                                                    resolvedSlot != null -> "Auto (0x${resolvedSlot.toString(16)})"
-                                                    else -> "Slot Auto"
-                                                },
+                                                text = csramSlotButtonLabel(chosenSlot, resolvedSlot),
                                                 fontFamily = Ax1MonoFamily,
                                                 style = MaterialTheme.typography.labelSmall,
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.ArrowDropDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
                                             )
                                         }
                                         DropdownMenu(
@@ -715,7 +814,7 @@ fun Ax1DtbEditorScreen(
                                             onDismissRequest = { slotMenuCluster = null },
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("Auto (otomatis)") },
+                                                text = { Text("Auto") },
                                                 onClick = {
                                                     selectedSlots[cIdx] = null
                                                     slotMenuCluster = null
@@ -725,7 +824,7 @@ fun Ax1DtbEditorScreen(
                                                 DropdownMenuItem(
                                                     text = {
                                                         Text(
-                                                            text = "0x${addr.toString(16)}",
+                                                            text = csramSlotDropdownLabel(addr),
                                                             fontFamily = Ax1MonoFamily,
                                                         )
                                                     },
@@ -1005,6 +1104,14 @@ fun Ax1DtbEditorScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
+                                            if (controller.availableSlots.isNotEmpty()) {
+                                                Text(
+                                                    text = "Domain: " + controller.availableSlots.joinToString(" · ") { csramSlotDropdownLabel(it) },
+                                                    fontFamily = Ax1MonoFamily,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
                                             controller.diagnostics.forEach { d ->
                                                 Text(text = "• $d", fontFamily = Ax1MonoFamily, style = MaterialTheme.typography.labelSmall)
                                             }

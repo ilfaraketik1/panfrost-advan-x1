@@ -38,14 +38,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Verified
@@ -80,6 +83,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -88,6 +92,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -1236,6 +1242,7 @@ private fun LogoInspectorDialog(
     var applyMatching by remember { mutableStateOf(false) }
     var scale by remember(entry.index) { mutableFloatStateOf(1f) }
     var offset by remember(entry.index) { mutableStateOf(Offset.Zero) }
+    var showFullscreenZoom by remember(entry.index) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1280,13 +1287,22 @@ private fun LogoInspectorDialog(
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         .pointerInput(entry.index) {
                             detectTapGestures(
-                                onDoubleTap = {
+                                onTap = {
                                     onLoadFullRes()
                                     if (scale > 1.05f) {
                                         scale = 1f
                                         offset = Offset.Zero
                                     } else {
                                         scale = 2.5f
+                                    }
+                                },
+                                onDoubleTap = {
+                                    onLoadFullRes()
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        scale = 3f
                                     }
                                 },
                             )
@@ -1319,6 +1335,41 @@ private fun LogoInspectorDialog(
                                     translationY = offset.y
                                 },
                         )
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp),
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.1f×", scale),
+                                fontFamily = Ax1MonoFamily,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.6f),
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .clickable {
+                                    onLoadFullRes()
+                                    showFullscreenZoom = true
+                                },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = "Buka zoom layar penuh",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(6.dp)
+                                    .size(16.dp),
+                            )
+                        }
                     } else {
                         Text(
                             text = "Preview belum tersedia — atur dimensi manual.",
@@ -1329,7 +1380,7 @@ private fun LogoInspectorDialog(
                 }
 
                 Text(
-                    text = "Pinch/double-tap untuk zoom · Zoom: ${String.format(Locale.US, "%.1f×", scale)}\n" +
+                    text = "Tap / double-tap / pinch untuk zoom · Zoom: ${String.format(Locale.US, "%.1f×", scale)}\n" +
                         "SHA-256: ${entry.rawSha256.take(24)}…\n" +
                         "Raw: ${entry.rawByteSize} B · Zlib: ${entry.compressedBytes.size} B (asli ${entry.originalCompressedSize} B)",
                     fontFamily = Ax1MonoFamily,
@@ -1467,4 +1518,156 @@ private fun LogoInspectorDialog(
             }
         },
     )
+
+    if (showFullscreenZoom && preview != null) {
+        LogoFullscreenZoomDialog(
+            title = "Logo #${entry.index}" + (entry.spec?.let { " · ${it.width}×${it.height}" }.orEmpty()),
+            bitmap = preview,
+            onDismiss = { showFullscreenZoom = false },
+        )
+    }
 }
+
+@Composable
+private fun LogoFullscreenZoomDialog(
+    title: String,
+    bitmap: Bitmap,
+    onDismiss: () -> Unit,
+) {
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.94f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(bitmap) {
+                        detectTapGestures(
+                            onTap = {
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 2.5f
+                                }
+                            },
+                            onDoubleTap = {
+                                if (scale > 1.05f) {
+                                    scale = 1f
+                                    offset = Offset.Zero
+                                } else {
+                                    scale = 3.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(bitmap) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 6f)
+                            if (nextScale > 1.05f) {
+                                offset += pan
+                            } else {
+                                offset = Offset.Zero
+                            }
+                            scale = nextScale
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = title,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.65f),
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = "$title · ${String.format(Locale.US, "%.1f×", scale)}",
+                        fontFamily = Ax1MonoFamily,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup zoom",
+                        tint = Color.White,
+                    )
+                }
+            }
+
+            Surface(
+                color = Color.Black.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 24.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    IconButton(
+                        onClick = {
+                            val next = (scale - 0.5f).coerceAtLeast(1f)
+                            scale = next
+                            if (next <= 1.05f) offset = Offset.Zero
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Perkecil", tint = Color.White)
+                    }
+                    TextButton(
+                        onClick = {
+                            scale = 1f
+                            offset = Offset.Zero
+                        },
+                    ) {
+                        Text("Reset", color = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            scale = (scale + 0.5f).coerceAtMost(6f)
+                        },
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Perbesar", tint = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
+

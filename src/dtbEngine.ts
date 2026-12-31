@@ -1122,19 +1122,32 @@ export function getPresetsForCores(totalCores: number): Array<{ label: string; s
     return [
       { label: "6+2 (Stock)", presetName: "6+2", sizes: [6, 2] },
       { label: "4+4 (Balanced)", presetName: "4+4", sizes: [4, 4] },
-      { label: "4+2+2 (Tri)", presetName: "4+2+2", sizes: [4, 2, 2] },
-      { label: "3+3+2 (Tri Bal)", presetName: "3+3+2", sizes: [3, 3, 2] },
-      { label: "2+4+2 (Tri Eff)", presetName: "2+4+2", sizes: [2, 4, 2] },
-      { label: "1+2+5 (Prime)", presetName: "1+2+5", sizes: [1, 2, 5] },
+      { label: "4+2+2 (Tri-Cluster)", presetName: "4+2+2", sizes: [4, 2, 2] },
+      { label: "3+3+2 (Tri Balanced)", presetName: "3+3+2", sizes: [3, 3, 2] },
+      { label: "2+4+2 (Tri Efficiency)", presetName: "2+4+2", sizes: [2, 4, 2] },
       { label: "2+2+2+2 (Quad Shared)", presetName: "2+2+2+2", sizes: [2, 2, 2, 2] },
       { label: "4+2+1+1 (Quad Shared)", presetName: "4+2+1+1", sizes: [4, 2, 1, 1] },
+      { label: "8 (Mono-Cluster Big)", presetName: "8", sizes: [8] },
+      { label: "2+3+3 (Tri-Cluster)", presetName: "2+3+3", sizes: [2, 3, 3] },
+      { label: "1+3+4 (Tri-Cluster)", presetName: "1+3+4", sizes: [1, 3, 4] },
+      { label: "1+5+2 (Tri-Cluster)", presetName: "1+5+2", sizes: [1, 5, 2] },
+      { label: "1+2+5 (Tri-Cluster)", presetName: "1+2+5", sizes: [1, 2, 5] },
+      { label: "2+2+4 (Tri-Cluster)", presetName: "2+2+4", sizes: [2, 2, 4] },
+      { label: "4+3+1 (Tri-Cluster)", presetName: "4+3+1", sizes: [4, 3, 1] },
     ];
   }
   if (totalCores === 6) {
     return [
       { label: "4+2", presetName: "4+2", sizes: [4, 2] },
-      { label: "3+3", presetName: "3+3", sizes: [3, 3] },
       { label: "2+2+2", presetName: "2+2+2", sizes: [2, 2, 2] },
+      { label: "3+3", presetName: "3+3", sizes: [3, 3] },
+    ];
+  }
+  if (totalCores === 4) {
+    return [
+      { label: "2+2", presetName: "2+2", sizes: [2, 2] },
+      { label: "4", presetName: "4", sizes: [4] },
+      { label: "1+1+1+1", presetName: "1+1+1+1", sizes: [1, 1, 1, 1] },
     ];
   }
   return [{ label: `${totalCores}`, presetName: `${totalCores}`, sizes: [totalCores] }];
@@ -1142,6 +1155,9 @@ export function getPresetsForCores(totalCores: number): Array<{ label: string; s
 
 export function buildConfigsFromSizes(sizes: number[], totalCores: number): ClusterConfig[] {
   const key = sizes.join("+");
+  if (totalCores === 8 && key === "8") {
+    return [{ clusterIndex: 0, cpuIndices: [0, 1, 2, 3, 4, 5, 6, 7], selectedDomainSlot: 0x11bd30 }];
+  }
   if (totalCores === 8 && key === "2+2+2+2") {
     return [
       { clusterIndex: 0, cpuIndices: [0, 1], selectedDomainSlot: 0x11bc10 },
