@@ -284,7 +284,10 @@ fun Ax1DtbEditorScreen(
                 cluster.cores.forEach { core ->
                     coreAssignments[core.coreIndex] = cIdx
                 }
-                selectedSlots[cIdx] = open.cpuTopology.assignedSlots[cIdx]
+                val realOrigSlot = cluster.cores
+                    .mapNotNull { c -> open.cpuTopology.cores.firstOrNull { it.index == c.coreIndex }?.originalSlotAddress }
+                    .firstOrNull()
+                selectedSlots[cIdx] = realOrigSlot ?: open.cpuTopology.assignedSlots[cIdx]
             }
         }
         open.cpuTopology.cores.forEach { core ->
@@ -883,13 +886,26 @@ fun Ax1DtbEditorScreen(
                                     onClick = {
                                         if (clusterCount > 1) {
                                             val lastCluster = clusterCount - 1
+                                            val movedCpus = mutableListOf<Int>()
                                             for (cpuIdx in 0 until totalCores) {
                                                 if ((coreAssignments[cpuIdx] ?: 0) == lastCluster) {
                                                     coreAssignments[cpuIdx] = lastCluster - 1
+                                                    movedCpus.add(cpuIdx)
                                                 }
                                             }
                                             selectedSlots.remove(lastCluster)
                                             clusterCount--
+                                            if (movedCpus.isNotEmpty()) {
+                                                val updated = (0 until clusterCount).map { cIdx ->
+                                                    val cpus = (0 until totalCores).filter { (coreAssignments[it] ?: 0) == cIdx }
+                                                    ClusterConfig(cIdx, cpus, selectedSlots[cIdx])
+                                                }.filter { it.cpuIndices.isNotEmpty() }
+                                                val nextPrev = viewModel.previewPlan(updated, syncCpufreq)
+                                                val tuned = autoTuneCoreCapacities(cores, updated, nextPrev?.assignedSlots.orEmpty())
+                                                movedCpus.forEach { cpuIdx ->
+                                                    tuned[cpuIdx]?.let { customCapacities[cpuIdx] = it.toString() }
+                                                }
+                                            }
                                         }
                                     },
                                     enabled = clusterCount > 1 && !isProcessing,
@@ -1131,6 +1147,9 @@ fun Ax1DtbEditorScreen(
                                 (0 until totalCores).forEach { cpuIdx ->
                                     val detail = cores.firstOrNull { it.index == cpuIdx }
                                     val assignedCluster = coreAssignments[cpuIdx] ?: 0
+                                    val liveCap = customCapacities[cpuIdx]?.toLongOrNull() ?: detail?.capacity
+                                    val liveSlot = selectedSlots[assignedCluster] ?: previewResult?.assignedSlots?.get(assignedCluster)
+                                    val capModified = detail?.capacity != null && liveCap != null && liveCap != detail.capacity
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceContainer,
                                         shape = MaterialTheme.shapes.small,
@@ -1155,13 +1174,23 @@ fun Ax1DtbEditorScreen(
                                                         if (detail != null) {
                                                             if (detail.microarch.isNotBlank()) append(detail.microarch)
                                                             else append("reg=0x${detail.regAddress.toString(16)}")
-                                                            detail.capacity?.let { append(" · cap=$it") }
-                                                            detail.originalPerfDomainIndex?.let { append(" · dom=$it") }
+                                                        }
+                                                        if (liveCap != null) {
+                                                            if (isNotEmpty()) append(" · ")
+                                                            append("cap=$liveCap")
+                                                        }
+                                                        val freqLabel = liveSlot?.let { csramFreqRange(it) }
+                                                        if (freqLabel != null) {
+                                                            append(" · $freqLabel")
+                                                        } else if (liveSlot != null) {
+                                                            append(" · 0x${liveSlot.toString(16).lowercase(Locale.US)}")
+                                                        } else if (detail?.originalPerfDomainIndex != null) {
+                                                            append(" · dom=${detail.originalPerfDomainIndex}")
                                                         }
                                                     },
                                                     fontFamily = Ax1MonoFamily,
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    color = if (capModified) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
                                             FlowRow(
@@ -1171,7 +1200,18 @@ fun Ax1DtbEditorScreen(
                                                 (0 until clusterCount).forEach { cIdx ->
                                                     FilterChip(
                                                         selected = assignedCluster == cIdx,
-                                                        onClick = { coreAssignments[cpuIdx] = cIdx },
+                                                        onClick = {
+                                                            coreAssignments[cpuIdx] = cIdx
+                                                            val updated = (0 until clusterCount).map { clIdx ->
+                                                                val cpus = (0 until totalCores).filter { idx ->
+                                                                    (if (idx == cpuIdx) cIdx else (coreAssignments[idx] ?: 0)) == clIdx
+                                                                }
+                                                                ClusterConfig(clIdx, cpus, selectedSlots[clIdx])
+                                                            }.filter { it.cpuIndices.isNotEmpty() }
+                                                            val nextPrev = viewModel.previewPlan(updated, syncCpufreq)
+                                                            val tuned = autoTuneCoreCapacities(cores, updated, nextPrev?.assignedSlots.orEmpty())
+                                                            tuned[cpuIdx]?.let { customCapacities[cpuIdx] = it.toString() }
+                                                        },
                                                         label = { Text("C$cIdx") },
                                                         colors = FilterChipDefaults.filterChipColors(
                                                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
