@@ -1,0 +1,6 @@
+id=advan_x1_mali_r56p0
+name=Advan X1 Mali-G57 r56p0 (dari r38p1)
+version=r56p0-19eac0-vc31-from-r38
+versionCode=5638
+author=ilfaraketik1
+description=Upgrade Mali-G57 r38p1 -> r56p0-19eac0 (donor Samsung SM-A076B, base vc31) untuk Advan X1 MT6789H (overlay lib64 + sepolicy.rule + boot-guard + YUV buckets + GPU profiler props).

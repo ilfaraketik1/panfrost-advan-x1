@@ -817,6 +817,19 @@ export async function patchR54Image(params: {
       await ensureFsConfigEntries(fsConfig, [...copied, ...symlinkPaths], log, fileModeForRel);
     }
 
+    const libcxxPath = path.join(vendorRoot, "lib64", "libc++.so");
+    if (fs.existsSync(libcxxPath)) {
+      const libcxxBuf = await fsp.readFile(libcxxPath);
+      const requiredSym = "_ZNSt3__113__hash_memoryEPKvm";
+      if (libcxxBuf.includes(Buffer.from(requiredSym, "ascii"))) {
+        log(`  pre-flight libc++.so: OK (${requiredSym} tersedia)`);
+      } else {
+        log(
+          `  WARN pre-flight libc++.so: simbol ${requiredSym} tidak ditemukan — berisiko SIGSEGV surfaceflinger dengan r56p0 Android 16; pertimbangkan bundel libc++.so kompatibel.`,
+        );
+      }
+    }
+
     onProgress?.(60, "Updating SELinux & vendor/build.prop");
     log("[4/6] updating SELinux file_contexts & vendor/build.prop");
     let seLinuxRulesAdded = 0;

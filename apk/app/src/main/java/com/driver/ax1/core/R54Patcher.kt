@@ -209,6 +209,22 @@ class R54Patcher(private val context: Context) {
                 ensureFsConfigEntries(layout.fsConfig, copied + symlinkPaths, log)
             }
 
+            val libcxxFile = File(layout.vendorRoot, "lib64/libc++.so")
+            if (libcxxFile.isFile) {
+                val requiredSym = "_ZNSt3__113__hash_memoryEPKvm"
+                val hasSymbol = runCatching {
+                    libcxxFile.readBytes().toString(Charsets.ISO_8859_1).contains(requiredSym)
+                }.getOrDefault(false)
+                if (hasSymbol) {
+                    log("  pre-flight libc++.so: OK ($requiredSym tersedia)")
+                } else {
+                    log(
+                        "  WARN pre-flight libc++.so: simbol $requiredSym tidak ditemukan — " +
+                            "berisiko SIGSEGV surfaceflinger dengan r56p0 Android 16; pertimbangkan libc++.so kompatibel.",
+                    )
+                }
+            }
+
             var seLinuxAdded = 0
             if (options.applySelinuxRules) {
                 val fcAddFile = File(payloadCacheDir, "file_contexts.add")
