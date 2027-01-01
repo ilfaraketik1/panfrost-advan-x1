@@ -2,22 +2,22 @@ package com.driver.ax1.core
 
 import android.content.Context
 import android.net.Uri
+import android.system.Os
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
 
 /**
- * Pipeline patch vendor.img Mali-G57 r38p1 -> r54p1 khusus Advan X1 (MT6789H, arm64-v8a):
+ * Pipeline patch vendor.img Mali-G57 r38p1 -> r56p0 (r56p0-19eac0 vc31) khusus Advan X1 (MT6789H, arm64-v8a):
  *   salin input SAF -> deteksi magic header (raw EROFS / ext4)
  *   -> extract via libextract_erofs.so (EROFS) atau Ext4Support (ext4)
- *   -> verifikasi SHA-256 & overlay 6 library delta r54p1 (4 baru + 2 diubah) dari assets/r54/vendor/
- *   -> tambah fs_config & SELinux file_contexts.add + exact-path labels
- *   -> merge 12 YUV bucket (system.prop) & opsional loader stok Mali
+ *   -> verifikasi SHA-256 & overlay 26 file r56p0 vc31 (lib64/, bin/hw/, etc/) + 5 symlink dari assets/r54/vendor/
+ *   -> tambah fs_config (0755 untuk bin/hw/*) & SELinux file_contexts.add + exact-path labels
+ *   -> merge Mali platform, 12 YUV bucket & GPU profiler prop (system.prop) & opsional loader stok Mali
  *   -> repack via libmkfs_erofs.so (EROFS) atau libmke2fs.so + libe2fsdroid.so (ext4) -> simpan ke SAF.
  */
 class R54Patcher(private val context: Context) {
@@ -26,17 +26,17 @@ class R54Patcher(private val context: Context) {
         DEFAULT(
             "default",
             "Mali-G57 MC2 (Default)",
-            "Tanpa spoof — memakai nama GPU bawaan Mali-G57 MC2 (libGLES_mali.so r54p1).",
+            "Memakai nama GPU bawaan Mali-G57 MC2 (libGLES_mali.so r56p0-19eac0).",
         ),
         G720(
             "g720",
             "Mali-G720 MC8",
-            "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G720 MC8.",
+            "Tidak tersedia pada r56p0 (offset spoof khusus biner r54p1).",
         ),
         G925(
             "g925",
             "Mali-G925-Immortalis MC12",
-            "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G925-Immortalis MC12.",
+            "Tidak tersedia pada r56p0 (offset spoof khusus biner r54p1).",
         ),
     }
 
@@ -64,7 +64,7 @@ class R54Patcher(private val context: Context) {
         val sha256: String,
     )
 
-    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r54p1_v4")
+    private val payloadCacheDir = File(context.cacheDir, "payload_advan_x1_r56p0_vc31")
     private val nativeLibDir = File(context.applicationInfo.nativeLibraryDir)
 
     suspend fun preparePayloadAsync() = withContext(Dispatchers.IO) {
@@ -88,10 +88,10 @@ class R54Patcher(private val context: Context) {
         }
         val entries = parseManifest(manifestFile.readText())
         if (entries.isEmpty()) {
-            throw PatchException("Manifest r54p1 kosong.")
+            throw PatchException("Manifest r56p0 kosong.")
         }
 
-        val workdir = File(context.cacheDir, "work_r54_${System.currentTimeMillis()}").apply {
+        val workdir = File(context.cacheDir, "work_r56_${System.currentTimeMillis()}").apply {
             deleteRecursively()
             mkdirs()
         }
@@ -103,8 +103,8 @@ class R54Patcher(private val context: Context) {
             val info = detect(inputFile)
 
             log("target: Advan X1 (MT6789 / Mali-G57 MC2 r0p1 0x9093)")
-            log("payload: Mali-G57 r54p1 (ilfaraketik1/advan-x1-payload-r54)")
-            log("manifest entries: ${entries.size} library arm64-v8a")
+            log("payload: Mali-G57 r56p0 vc31 (ilfaraketik1/r56p0-payload)")
+            log("manifest entries: ${entries.size} file (lib64 + bin/hw + etc) + ${SYMLINKS.size} symlink")
             log("spoof GPU: ${options.gpuSpoof.id} (${options.gpuSpoof.label})")
             log("ukuran input: ${info.size} byte | sparse: ${info.isSparse} | fs: ${info.fs}")
 
@@ -151,7 +151,7 @@ class R54Patcher(private val context: Context) {
             layout.fsConfig?.let { log("  fs_config: ${it.name}") }
             layout.fileContexts?.let { log("  file_contexts: ${it.name}") }
 
-            log("[2/5] Menyalin ${entries.size} library Mali-G57 r54p1 (arm64-v8a)")
+            log("[2/5] Menyalin ${entries.size} file Mali-G57 r56p0 (arm64-v8a)")
             val payloadVendor = File(payloadCacheDir, "vendor")
             val copied = mutableListOf<String>()
             var missingCount = 0
@@ -160,7 +160,7 @@ class R54Patcher(private val context: Context) {
                 val src = File(payloadVendor, entry.relPath)
                 val dst = File(layout.vendorRoot, entry.relPath)
                 if (!src.exists()) {
-                    throw PatchException("Library delta r54p1 tidak ditemukan di aset APK: ${entry.relPath}")
+                    throw PatchException("File payload r56p0 tidak ditemukan di aset APK: ${entry.relPath}")
                 }
                 if (options.verifyChecksums) {
                     val actual = sha256File(src)
@@ -172,6 +172,15 @@ class R54Patcher(private val context: Context) {
                     }
                 }
                 Ext4Support.safeCopyOverlay(src, dst)
+                if (entry.relPath.startsWith("bin/")) {
+                    dst.setReadable(true, false)
+                    dst.setWritable(true, true)
+                    dst.setExecutable(true, false)
+                } else {
+                    dst.setReadable(true, false)
+                    dst.setWritable(true, true)
+                    dst.setExecutable(false, false)
+                }
                 val badge = when {
                     entry.relPath in ADDED_FILES -> " [NEW]"
                     entry.relPath in MODIFIED_FILES -> " [MOD]"
@@ -184,8 +193,19 @@ class R54Patcher(private val context: Context) {
                 copied.add(entry.relPath)
             }
 
+            val symlinkPaths = mutableListOf<String>()
+            for ((relPath, target) in SYMLINKS) {
+                val linkFile = File(layout.vendorRoot, relPath)
+                linkFile.parentFile?.mkdirs()
+                runCatching { Os.remove(linkFile.absolutePath) }
+                if (linkFile.exists()) linkFile.delete()
+                Os.symlink(target, linkFile.absolutePath)
+                symlinkPaths.add(relPath)
+                log("  symlink: $relPath -> $target")
+            }
+
             if (layout.fsConfig != null && copied.isNotEmpty()) {
-                ensureFsConfigEntries(layout.fsConfig, copied, log)
+                ensureFsConfigEntries(layout.fsConfig, copied + symlinkPaths, log)
             }
 
             var seLinuxAdded = 0
@@ -197,14 +217,34 @@ class R54Patcher(private val context: Context) {
                 } else if (layout.fileContexts == null) {
                     log("  NOTE: vendor_file_contexts tidak ditemukan di image.")
                 }
-                if (layout.fileContexts != null && copied.isNotEmpty()) {
-                    // Pastikan exact-path rule mengalahkan label stok (mis. vendor_file:s0 di ext4).
-                    seLinuxAdded += Ext4Support.ensureExactFileContexts(
-                        layout.fileContexts,
-                        copied,
-                        SELINUX_CONTEXT,
-                        log,
-                    )
+                if (layout.fileContexts != null) {
+                    val libPaths = (copied + symlinkPaths).filter { it.startsWith("lib64/") }
+                    val binPaths = copied.filter { it.startsWith("bin/") }
+                    val etcPaths = copied.filter { it.startsWith("etc/") }
+                    if (libPaths.isNotEmpty()) {
+                        seLinuxAdded += Ext4Support.ensureExactFileContexts(
+                            layout.fileContexts,
+                            libPaths,
+                            SELINUX_CONTEXT,
+                            log,
+                        )
+                    }
+                    if (binPaths.isNotEmpty()) {
+                        seLinuxAdded += Ext4Support.ensureExactFileContexts(
+                            layout.fileContexts,
+                            binPaths,
+                            EXEC_SELINUX_CONTEXT,
+                            log,
+                        )
+                    }
+                    if (etcPaths.isNotEmpty()) {
+                        seLinuxAdded += Ext4Support.ensureExactFileContexts(
+                            layout.fileContexts,
+                            etcPaths,
+                            CONFIG_SELINUX_CONTEXT,
+                            log,
+                        )
+                    }
                 }
             }
 
@@ -216,9 +256,9 @@ class R54Patcher(private val context: Context) {
                 if (yuvPropFile.exists()) {
                     val yuvProps = parseProps(yuvPropFile.readText())
                     for ((k, v) in yuvProps) propMap[k] = v
-                    log("  memuat ${yuvProps.size} properti EGL YUV bucket dari $YUV_PROP_FILE")
+                    log("  memuat ${yuvProps.size} properti Mali platform, EGL YUV & GPU profiler dari $YUV_PROP_FILE")
                 } else {
-                    log("  NOTE: $YUV_PROP_FILE tidak ditemukan di aset r54.")
+                    log("  NOTE: $YUV_PROP_FILE tidak ditemukan di aset r56p0.")
                 }
             }
             if (options.enforceStockMaliProps) {
@@ -227,7 +267,7 @@ class R54Patcher(private val context: Context) {
             val propsToSet = propMap.entries.map { it.key to it.value }
             mergeBuildProp(buildProp, propsToSet, log)
 
-            val outRaw = File(workdir, "vendor.r54p1.img")
+            val outRaw = File(workdir, "vendor.r56p0.img")
             val outputFormat: String
             if (info.fs == "erofs" || options.ext4Mode == Ext4CompressionMode.TO_EROFS) {
                 val zArg = options.erofsCompressArg()
@@ -303,9 +343,9 @@ class R54Patcher(private val context: Context) {
                 inputWasSparse = info.isSparse,
                 inputSize = info.size,
                 outputSize = outRaw.length(),
-                patchName = "Mali-G57 r54p1",
-                patchVersion = "r54p1-latest",
-                loaderMode = "r54p1",
+                patchName = "Mali-G57 r56p0",
+                patchVersion = "r56p0-vc31",
+                loaderMode = "r56p0",
                 overlaidCount = copied.size,
                 missingCount = missingCount,
                 seLinuxEntriesAdded = seLinuxAdded,
@@ -325,6 +365,7 @@ class R54Patcher(private val context: Context) {
 
         copyAssetFile("$ASSET_PREFIX/$MANIFEST_FILE", File(payloadCacheDir, MANIFEST_FILE))
         runCatching { copyAssetFile("$ASSET_PREFIX/file_contexts.add", File(payloadCacheDir, "file_contexts.add")) }
+        runCatching { copyAssetFile("$ASSET_PREFIX/sepolicy.rule", File(payloadCacheDir, "sepolicy.rule")) }
         runCatching { copyAssetFile("$ASSET_PREFIX/$YUV_PROP_FILE", File(payloadCacheDir, YUV_PROP_FILE)) }
         runCatching { copyAssetFile("$ASSET_PREFIX/payload-metadata.json", File(payloadCacheDir, "payload-metadata.json")) }
         runCatching { copyAssetFile("$ASSET_PREFIX/SHA256SUMS.txt", File(payloadCacheDir, "SHA256SUMS.txt")) }
@@ -376,75 +417,20 @@ class R54Patcher(private val context: Context) {
         return out
     }
 
-    private data class BinaryPatchChunk(
-        val offset: Long,
-        val oldHex: String,
-        val newHex: String,
-    )
-
-    private fun hexToBytes(hex: String): ByteArray {
-        val out = ByteArray(hex.length / 2)
-        for (i in out.indices) {
-            out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
-        }
-        return out
-    }
-
     private suspend fun applyGpuSpoof(
         target: File,
         spoof: GpuSpoof,
         log: suspend (String) -> Unit,
     ) {
-        val chunks: List<BinaryPatchChunk>
-        val expectedSha256: String
-        when (spoof) {
-            GpuSpoof.DEFAULT -> return
-            GpuSpoof.G720 -> {
-                chunks = MALI_SPOOF_G720_CHUNKS
-                expectedSha256 = MALI_SPOOF_G720_SHA256
-            }
-            GpuSpoof.G925 -> {
-                chunks = MALI_SPOOF_G925_CHUNKS
-                expectedSha256 = MALI_SPOOF_G925_SHA256
-            }
-        }
-
-        if (target.length() != MALI_DRIVER_EXPECTED_SIZE) {
+        if (spoof == GpuSpoof.DEFAULT) return
+        if (target.length() != MALI_R54P1_DRIVER_EXPECTED_SIZE) {
             throw PatchException(
-                "Ukuran libGLES_mali.so tidak sesuai untuk spoof ${spoof.label} " +
-                    "(dapat ${target.length()} byte, diharapkan $MALI_DRIVER_EXPECTED_SIZE byte).",
+                "Spoof GPU biner (${spoof.label}) hanya tersedia untuk r54p1 " +
+                    "($MALI_R54P1_DRIVER_EXPECTED_SIZE byte) dan tidak kompatibel dengan " +
+                    "Mali r56p0-19eac0 (${target.length()} byte). Gunakan Mali-G57 MC2 (Default).",
             )
         }
-
-        RandomAccessFile(target, "rw").use { raf ->
-            // Verifikasi seluruh byte asli terlebih dahulu agar tidak pernah merusak versi driver berbeda.
-            for (chunk in chunks) {
-                val expectedOld = hexToBytes(chunk.oldHex)
-                val actualOld = ByteArray(expectedOld.size)
-                raf.seek(chunk.offset)
-                raf.readFully(actualOld)
-                if (!actualOld.contentEquals(expectedOld)) {
-                    throw PatchException(
-                        "Signature libGLES_mali.so tidak cocok di offset 0x${chunk.offset.toString(16)} " +
-                            "untuk spoof ${spoof.label}. Pastikan memakai payload r54p1 bawaan.",
-                    )
-                }
-            }
-            for (chunk in chunks) {
-                val newBytes = hexToBytes(chunk.newHex)
-                raf.seek(chunk.offset)
-                raf.write(newBytes)
-            }
-        }
-
-        val actualSha = sha256File(target)
-        if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
-            throw PatchException(
-                "Verifikasi SHA-256 pasca-spoof ${spoof.label} gagal: " +
-                    "diharapkan ${expectedSha256.take(12)}, dapat ${actualSha.take(12)}",
-            )
-        }
-        log("  spoof applied: ${spoof.label} (SHA-256 ${actualSha.take(12)}... OK)")
+        log("  spoof skipped: r56p0-19eac0 uses default Mali-G57 MC2")
     }
 
     private fun sha256File(file: File): String {
@@ -637,32 +623,43 @@ class R54Patcher(private val context: Context) {
         overlaidRelpaths: List<String>,
         log: suspend (String) -> Unit,
     ) {
-        val lines = if (fsConfigFile.exists()) fsConfigFile.readLines() else emptyList()
-        val existingKeys = lines.mapNotNull { line ->
-            val t = line.trim()
-            if (t.isEmpty()) null else t.substringBefore(' ').trimEnd('/')
-        }.toSet()
+        val kept = (if (fsConfigFile.exists()) fsConfigFile.readLines() else emptyList())
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+            .toMutableList()
+        val indexByKey = mutableMapOf<String, Int>()
+        kept.forEachIndexed { idx, line ->
+            val key = line.trim().substringBefore(' ').trimEnd('/')
+            if (key.isNotEmpty()) indexByKey[key] = idx
+        }
 
         val additions = mutableListOf<String>()
         val seen = mutableSetOf<String>()
+        var updated = 0
         for (rel in overlaidRelpaths) {
             val parts = rel.split("/")
             for (i in 1 until parts.size) {
                 val d = "vendor/" + parts.subList(0, i).joinToString("/")
-                if (seen.add(d) && d !in existingKeys) {
+                if (seen.add(d) && d !in indexByKey) {
                     additions.add("$d 0 2000 0755")
                 }
             }
             val f = "vendor/$rel"
-            if (seen.add(f) && f !in existingKeys) {
-                additions.add("$f 0 0 0644")
+            val isExec = rel.startsWith("bin/")
+            val desiredLine = if (isExec) "$f 0 2000 0755" else "$f 0 0 0644"
+            if (seen.add(f)) {
+                val existingIdx = indexByKey[f]
+                if (existingIdx == null) {
+                    additions.add(desiredLine)
+                } else if (isExec && kept[existingIdx].trim() != desiredLine) {
+                    kept[existingIdx] = desiredLine
+                    updated++
+                }
             }
         }
 
-        if (additions.isNotEmpty()) {
-            val kept = lines.filter { it.isNotBlank() && !it.trimStart().startsWith("#") }
+        if (additions.isNotEmpty() || updated > 0) {
             fsConfigFile.writeText((kept + additions).joinToString("\n") + "\n")
-            log("  added ${additions.size} fs_config entries")
+            log("  fs_config: added ${additions.size}, updated $updated executable mode(s)")
         }
     }
 
@@ -690,9 +687,9 @@ class R54Patcher(private val context: Context) {
         if (additions.isNotEmpty()) {
             val kept = lines.filter { it.isNotBlank() }
             fileContextsFile.writeText((kept + additions).joinToString("\n") + "\n")
-            log("  added ${additions.size} SELinux r54p1 rule(s) from file_contexts.add")
+            log("  added ${additions.size} SELinux r56p0 rule(s) from file_contexts.add")
         } else {
-            log("  seluruh aturan SELinux r54p1 sudah ada di vendor_file_contexts")
+            log("  seluruh aturan SELinux r56p0 sudah ada di vendor_file_contexts")
         }
         return additions.size
     }
@@ -729,7 +726,7 @@ class R54Patcher(private val context: Context) {
         val appended = props.filter { (k, _) -> k !in written }
         if (appended.isNotEmpty()) {
             if (newLines.isNotEmpty() && newLines.last().isNotBlank()) newLines.add("")
-            newLines.add("# Advan X1 Mali-G57 r54p1 stock loader props")
+            newLines.add("# Advan X1 Mali-G57 r56p0 platform & EGL YUV props")
             for ((k, v) in appended) newLines.add("$k=$v")
         }
         buildProp.writeText(newLines.joinToString("\n") + "\n")
@@ -738,50 +735,54 @@ class R54Patcher(private val context: Context) {
 
     companion object {
         private const val ASSET_PREFIX = "r54"
-        private const val MANIFEST_FILE = "advan-x1-manifest-r54p1-delta.txt"
+        private const val MANIFEST_FILE = "advan-x1-manifest-r56p0.txt"
         private const val YUV_PROP_FILE = "system.prop"
         private const val SELINUX_CONTEXT = "u:object_r:same_process_hal_file:s0"
+        private const val EXEC_SELINUX_CONTEXT = "u:object_r:hal_graphics_allocator_default_exec:s0"
+        private const val CONFIG_SELINUX_CONTEXT = "u:object_r:vendor_configs_file:s0"
+
+        private val SYMLINKS = listOf(
+            "lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so" to "mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
+            "lib64/hw/mt6789/android.hardware.graphics.allocator-V2-mediatek.so" to "../android.hardware.graphics.allocator-V2-mediatek.so",
+            "lib64/hw/mt6789/mapper.mediatek.so" to "../mapper.mediatek.so",
+            "lib64/hw/vulkan.mali.so" to "mt6789/vulkan.mali.so",
+            "lib64/libmtk_mali_user.so" to "mt6789/libmtk_mali_user.so",
+        )
 
         private val ADDED_FILES = setOf(
-            "lib64/android.hardware.graphics.common-V6-ndk.so",
-            "lib64/libmtk_mali_user.so",
-            "lib64/libr54shim.so",
+            "lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-rom.so",
+            "lib64/libr56shim.so",
+            "lib64/libged.so",
+            "lib64/mt6789/libmtk_mali_user.so",
             "lib64/vendor.mediatek.hardware.graphics-V1-ndk.so",
+            "lib64/arm.graphics-V5-ndk.so",
+            "lib64/android.hardware.graphics.common-V7-ndk.so",
+            "lib64/hw/android.hardware.graphics.allocator-V2-mediatek.so",
+            "lib64/hw/mapper.donor.so",
+            "lib64/hw/mapper.mediatek.so",
+            "bin/hw/android.hardware.graphics.allocator-V2-service-mediatek",
+            "bin/hw/android.hardware.graphics.allocator@4.0-service-mediatek",
+            "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789",
+            "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.mt6789",
+            "etc/mali_platform.config",
+            "etc/vintf/manifest/manifest_allocator.xml",
+            "etc/vintf/manifest/mapper.mediatek.xml",
+            "etc/gralloc/cam.xml",
+            "etc/gralloc/dpu.xml",
+            "etc/gralloc/dpu_aeu.xml",
+            "etc/gralloc/gpu.xml",
+            "etc/gralloc/vpu.xml",
         )
 
         private val MODIFIED_FILES = setOf(
             "lib64/egl/mt6789/libGLES_mali.so",
+            "lib64/hw/mt6789/vulkan.mali.so",
             "lib64/libgpud.so",
+            "lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
         )
 
         private const val MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so"
-        private const val MALI_DRIVER_EXPECTED_SIZE = 51382617L
-        private const val MALI_SPOOF_G720_SHA256 =
-            "29b82be9e8ce07abf19df68eda48fdca5bf897f6e78cffae8de9662eedff84e3"
-        private const val MALI_SPOOF_G925_SHA256 =
-            "2d6c290f4b1dde1a30f44a31b88d91611c8a4840136914f4301c19518875c0c2"
-
-        private val MALI_SPOOF_G720_CHUNKS = listOf(
-            BinaryPatchChunk(0x00000098L, "f449", "0e4a"),
-            BinaryPatchChunk(0x000000a0L, "f449", "0e4a"),
-            BinaryPatchChunk(0x008c4a00L, "00000000000000000000000000", "4d616c692d47373230204d4338"),
-            BinaryPatchChunk(0x01ee56d8L, "2212", "e24e"),
-            BinaryPatchChunk(0x01ee56dbL, "b0", "f0"),
-            BinaryPatchChunk(0x01ee56ddL, "7412", "0028"),
-        )
-
-        private val MALI_SPOOF_G925_CHUNKS = listOf(
-            BinaryPatchChunk(0x00000098L, "f449", "1b4a"),
-            BinaryPatchChunk(0x000000a0L, "f449", "1b4a"),
-            BinaryPatchChunk(
-                0x008c4a00L,
-                "0000000000000000000000000000000000000000000000000000",
-                "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
-            ),
-            BinaryPatchChunk(0x01ee56d8L, "2212", "e24e"),
-            BinaryPatchChunk(0x01ee56dbL, "b0", "f0"),
-            BinaryPatchChunk(0x01ee56ddL, "7412", "0028"),
-        )
+        private const val MALI_R54P1_DRIVER_EXPECTED_SIZE = 51382617L
 
         private val STOCK_MALI_PROPS = listOf(
             "ro.hardware.egl" to "meow",

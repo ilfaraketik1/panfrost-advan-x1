@@ -41,6 +41,8 @@ interface R54PayloadStatus {
     kernel?: string;
     kbase_ddk?: string;
     target_revision?: string;
+    driver_string?: string;
+    donor_device?: string;
     baseline_revision?: string;
     device_props?: {
       android_release?: string;
@@ -48,24 +50,33 @@ interface R54PayloadStatus {
       build_id?: string;
       security_patch?: string;
     };
-    library_count_r54p1?: number;
-    library_count_r38p1?: number;
+    file_counts?: {
+      regular_files?: number;
+      elf64_binaries?: number;
+      config_files?: number;
+      symlinks?: number;
+      total_entries?: number;
+    };
     manifest_delta?: {
       added?: number;
       modified?: number;
       removed?: number;
       unchanged?: number;
     };
-    build_prop_delta?: {
-      yuv_buckets_added?: number;
-      properties_added?: number;
+    system_prop?: {
+      mali_platform_props?: number;
+      yuv_buckets_merged?: number;
+      yuv_props_merged?: number;
+      gpu_profiler_props?: number;
       file?: string;
     };
     selinux?: {
       plat_sepolicy_vers?: string;
       genfs_labels_version?: string;
-      context_label?: string;
-      added_rules?: number;
+      hal_context?: string;
+      exec_context?: string;
+      config_context?: string;
+      rules_file?: string;
     };
   } | null;
   sha256: string | null;
@@ -97,25 +108,7 @@ interface R54PatchDoneResult {
 }
 
 type FileFilter = "all" | "added" | "modified";
-type GpuSpoofOption = "default" | "g720" | "g925";
-
-const GPU_SPOOF_OPTIONS: Array<{ id: GpuSpoofOption; label: string; desc: string }> = [
-  {
-    id: "default",
-    label: "Mali-G57 MC2 (Default)",
-    desc: "Tanpa spoof — memakai nama GPU bawaan Mali-G57 MC2 (libGLES_mali.so r54p1).",
-  },
-  {
-    id: "g720",
-    label: "Mali-G720 MC8",
-    desc: "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G720 MC8.",
-  },
-  {
-    id: "g925",
-    label: "Mali-G925-Immortalis MC12",
-    desc: "Spoof nama renderer di libGLES_mali.so r54p1 menjadi Mali-G925-Immortalis MC12.",
-  },
-];
+type GpuSpoofOption = "default";
 
 export default function R54PatcherPage() {
   const [inputFile, setInputFile] = useState<File | null>(null);
@@ -126,7 +119,7 @@ export default function R54PatcherPage() {
   const [applyEglYuvProps, setApplyEglYuvProps] = useState(true);
   const [enforceStockMaliProps, setEnforceStockMaliProps] = useState(false);
   const [verifyChecksums, setVerifyChecksums] = useState(true);
-  const [gpuSpoof, setGpuSpoof] = useState<GpuSpoofOption>("default");
+  const gpuSpoof: GpuSpoofOption = "default";
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
@@ -186,7 +179,7 @@ export default function R54PatcherPage() {
     setInputFile(file);
     setDoneState(null);
     setErrorMsg(null);
-    setOutputName(suggestOutputName(file.name, "advan_x1_r54p1"));
+    setOutputName(suggestOutputName(file.name, "advan_x1_r56p0"));
     try {
       const info = await detectImageHeader(file);
       setHeaderInfo(info);
@@ -208,10 +201,10 @@ export default function R54PatcherPage() {
       }
       setStatus(data as R54PayloadStatus);
       setSyncMsg(
-        `Payload r54p1 berhasil disinkronkan (${(data as R54PayloadStatus).presentCount}/${(data as R54PayloadStatus).totalCount} library & SHA-256 terverifikasi).`,
+        `Payload r56p0 berhasil disinkronkan (${(data as R54PayloadStatus).presentCount}/${(data as R54PayloadStatus).totalCount} file & SHA-256 terverifikasi).`,
       );
     } catch (err) {
-      setErrorMsg(`Gagal sinkronisasi payload r54p1: ${(err as Error).message}`);
+      setErrorMsg(`Gagal sinkronisasi payload r56p0: ${(err as Error).message}`);
     } finally {
       setSyncing(false);
     }
@@ -227,7 +220,7 @@ export default function R54PatcherPage() {
       setErrorMsg("Pilih file vendor.img stok Advan X1 terlebih dahulu.");
       return;
     }
-    const cleanOut = outputName.trim() || suggestOutputName(inputFile.name, "advan_x1_r54p1");
+    const cleanOut = outputName.trim() || suggestOutputName(inputFile.name, "advan_x1_r56p0");
     if (cleanOut === inputFile.name) {
       setErrorMsg("Nama file input dan output harus berbeda.");
       return;
@@ -308,7 +301,7 @@ export default function R54PatcherPage() {
             if (typeof evt.percent === "number") setProgress(evt.percent);
             if (typeof evt.stage === "string") setStageLabel(evt.stage);
           } else if (evt.type === "error") {
-            const msg = typeof evt.message === "string" ? evt.message : "Patch r54p1 gagal.";
+            const msg = typeof evt.message === "string" ? evt.message : "Patch r56p0 gagal.";
             setErrorMsg(msg);
             appendLog("");
             appendLog(`FAILED: ${msg}`);
@@ -335,7 +328,7 @@ export default function R54PatcherPage() {
         }
       }
     } catch (err) {
-      const msg = (err as Error).message || "Permintaan patch r54p1 gagal.";
+      const msg = (err as Error).message || "Permintaan patch r56p0 gagal.";
       setErrorMsg(msg);
       appendLog("");
       appendLog(`FAILED: ${msg}`);
@@ -346,27 +339,28 @@ export default function R54PatcherPage() {
     }
   };
 
-  const delta = status?.metadata?.manifest_delta;
-
   return (
     <>
       <p className="text-sm text-muted leading-relaxed -mt-1.5">
-        Upgrade stack grafis Mali-G57 <strong className="text-fg font-medium">r38p1 → r54p1</strong>{" "}
-        pada <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> Advan X1
+        Upgrade stack grafis Mali-G57 <strong className="text-fg font-medium">r38p1 → r56p0</strong>{" "}
+        (<code className="text-fg/90 font-mono text-[12px]">r56p0-19eac0</code> vc31) pada{" "}
+        <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> Advan X1
         (MT6789H / Mali-G57 MC2 r0p1 <code className="text-fg/90 font-mono text-[12px]">0x9093</code>,{" "}
-        <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan paket delta{" "}
-        {status?.totalCount || 6} library (4 baru + 2 diubah) dari{" "}
+        <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan paket{" "}
+        {status?.totalCount || 26} file (14 <code className="font-mono text-[12px]">lib64</code> + 4{" "}
+        <code className="font-mono text-[12px]">bin/hw</code> + 8{" "}
+        <code className="font-mono text-[12px]">etc</code> +{" "}
+        {status?.metadata?.file_counts?.symlinks ?? 5} symlink) dari{" "}
         <a
-          href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
+          href="https://github.com/ilfaraketik1/r56p0-payload"
           target="_blank"
           rel="noreferrer"
           className="text-fg underline underline-offset-2 hover:opacity-80"
         >
-          ilfaraketik1/advan-x1-payload-r54
+          ilfaraketik1/r56p0-payload
         </a>
-        , 12 YUV bucket (<code className="text-fg/90 font-mono text-[12px]">egl-yuv-buckets.prop</code>),
-        dan aturan SELinux{" "}
-        <code className="text-fg/90 font-mono text-[12px]">u:object_r:same_process_hal_file:s0</code>.
+        , 2 Mali platform + 12 YUV bucket + 8 GPU profiler prop (<code className="text-fg/90 font-mono text-[12px]">egl-yuv-buckets.prop</code>),
+        dan aturan SELinux lengkap (HAL, allocator exec, dan vendor config).
       </p>
 
       {/* File pickers + R54 options */}
@@ -422,13 +416,13 @@ export default function R54PatcherPage() {
             disabled={busy}
             value={outputName}
             onChange={(e) => setOutputName(e.target.value)}
-            placeholder="vendor_advan_x1_r54p1.img"
+            placeholder="vendor_advan_x1_r56p0.img"
             className="w-full bg-entry-bg text-entry-fg placeholder:text-muted border border-border rounded-md px-3 py-2 text-sm font-mono focus:outline-none focus:border-accent disabled:opacity-50"
           />
         </div>
 
         <div className="flex flex-col gap-2 pt-2 border-t border-border">
-          <span className="text-sm font-semibold">Opsi patch r54p1</span>
+          <span className="text-sm font-semibold">Opsi patch r56p0</span>
           <label className="flex items-start gap-2.5 text-xs cursor-pointer select-none">
             <input
               type="checkbox"
@@ -439,12 +433,13 @@ export default function R54PatcherPage() {
             />
             <span>
               <span className="text-fg font-medium">
-                Tambahkan 12 YUV bucket EGL ke <code className="font-mono">vendor/build.prop</code>
+                Tambahkan Mali platform, 12 YUV bucket &amp; GPU profiler ke <code className="font-mono">vendor/build.prop</code>
               </span>
               <span className="block text-muted">
-                Sisipkan {status?.yuvPropsCount || 24} properti{" "}
-                <code className="font-mono">ro.vendor.arm.egl.configs.*</code> untuk pipeline kamera
-                &amp; recording pada r54p1.
+                Sisipkan {status?.yuvPropsCount || 34} properti (2 <code className="font-mono">vendor.mali.*</code> + 24{" "}
+                <code className="font-mono">ro.vendor.arm.egl.configs.*</code> + 8{" "}
+                <code className="font-mono">graphics.gpu.profiler.*</code>) untuk pipeline kamera,
+                recording &amp; profiler pada r56p0 vc31.
               </span>
             </span>
           </label>
@@ -459,20 +454,13 @@ export default function R54PatcherPage() {
             />
             <span>
               <span className="text-fg font-medium">
-                Tambahkan aturan <code className="font-mono">file_contexts.add</code>
+                Tambahkan aturan <code className="font-mono">file_contexts.add</code> &amp; label exact-path
               </span>
               <span className="block text-muted">
-                Sisipkan {status?.fileContextsRules.length || 6} aturan SELinux{" "}
-                <code className="font-mono">same_process_hal_file</code> untuk{" "}
-                <code className="font-mono">graphics.common-V6-ndk</code>,{" "}
-                <code className="font-mono">libGLES_mali.so</code>,{" "}
-                <code className="font-mono">libgpud.so</code>,{" "}
-                <code className="font-mono">libmtk_mali_user.so</code>,{" "}
-                <code className="font-mono">libr54shim.so</code>, dan{" "}
-                <code className="font-mono">vendor.mediatek.hardware.graphics-V1-ndk.so</code>{" "}
-                (cegah denial <code className="font-mono">unlabeled:s0</code> pada{" "}
-                <code className="font-mono">surfaceflinger</code> /{" "}
-                <code className="font-mono">gralloc</code>).
+                Sisipkan {status?.fileContextsRules.length || 22} aturan SELinux untuk{" "}
+                <code className="font-mono">same_process_hal_file</code> (<code className="font-mono">lib64/</code>),{" "}
+                <code className="font-mono">hal_graphics_allocator_default_exec</code> (<code className="font-mono">bin/hw/</code>), dan{" "}
+                <code className="font-mono">vendor_configs_file</code> (<code className="font-mono">etc/</code>).
               </span>
             </span>
           </label>
@@ -486,11 +474,11 @@ export default function R54PatcherPage() {
               className="mt-0.5 accent-fg cursor-pointer"
             />
             <span>
-              <span className="text-fg font-medium">Verifikasi SHA-256 tiap library</span>
+              <span className="text-fg font-medium">Verifikasi SHA-256 seluruh file payload</span>
               <span className="block text-muted">
-                Pastikan seluruh {status?.totalCount || 6} file cocok dengan{" "}
+                Pastikan seluruh {status?.totalCount || 26} file cocok dengan{" "}
                 <code className="font-mono">
-                  {status?.manifestFile ?? "advan-x1-manifest-r54p1-delta.txt"}
+                  {status?.manifestFile ?? "advan-x1-manifest-r56p0.txt"}
                 </code>{" "}
                 sebelum disalin.
               </span>
@@ -517,29 +505,14 @@ export default function R54PatcherPage() {
             </span>
           </label>
 
-          <div className="flex flex-col gap-1.5 pt-2 border-t border-border">
-            <span className="text-sm font-semibold">
-              Spoof GPU (<code className="font-mono text-[13px]">libGLES_mali.so</code>)
+          <div className="flex flex-col gap-1 pt-2 border-t border-border/70">
+            <span className="text-xs font-semibold text-fg">
+              Info Spoof GPU (<code className="font-mono">libGLES_mali.so</code>)
             </span>
-            <div className="flex flex-wrap gap-1.5">
-              {GPU_SPOOF_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setGpuSpoof(opt.id)}
-                  className={`px-3 py-1.5 rounded-md border text-xs transition-colors cursor-pointer disabled:opacity-50 ${
-                    gpuSpoof === opt.id
-                      ? "bg-accent text-accent-fg border-accent font-semibold"
-                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
             <span className="text-xs text-muted">
-              {GPU_SPOOF_OPTIONS.find((opt) => opt.id === gpuSpoof)?.desc}
+              Memakai nama bawaan <strong className="text-fg font-medium">Mali-G57 MC2 (Default)</strong>.
+              Offset spoof biner khusus r54p1 tidak aktif pada{" "}
+              <code className="font-mono">r56p0-19eac0</code> agar driver tidak corrupt.
             </span>
           </div>
         </div>
@@ -572,7 +545,7 @@ export default function R54PatcherPage() {
             ) : (
               <ChevronRight className="w-4 h-4" />
             )}
-            Payload r54p1 &amp; toolchain ({status.presentCount}/{status.totalCount} lib64)
+            Payload r56p0 &amp; toolchain ({status.presentCount}/{status.totalCount} file)
           </button>
         )}
       </div>
@@ -689,17 +662,17 @@ export default function R54PatcherPage() {
             <div className="flex flex-col gap-0.5">
               <div>
                 <span className="font-semibold text-fg">
-                  Advan X1 Mali-G57 Payload {status.metadata?.target_revision ?? "r54p1"}
+                  Advan X1 Mali-G57 Payload {status.metadata?.driver_string ?? status.metadata?.target_revision ?? "r56p0-19eac0"}
                 </span>{" "}
                 <span className="text-muted font-mono">({status.releaseTag})</span>
               </div>
               <div className="text-muted font-mono">
                 {status.metadata?.soc ?? "MediaTek MT6789H"}
+                {status.metadata?.donor_device ? ` · donor ${status.metadata.donor_device}` : ""}
                 {status.metadata?.device_props?.android_release
                   ? ` · Android ${status.metadata.device_props.android_release} (SDK ${status.metadata.device_props.sdk ?? "36.1"})`
                   : ""}{" "}
-                · kernel {status.metadata?.kernel ?? "5.10.276"} ·{" "}
-                {status.metadata?.kbase_ddk ?? "r32p1-01eac0"} · sepolicy{" "}
+                · kernel {status.metadata?.kernel ?? "5.10.276"} · sepolicy{" "}
                 {status.metadata?.selinux?.plat_sepolicy_vers ?? "202504"}
               </div>
             </div>
@@ -714,28 +687,23 @@ export default function R54PatcherPage() {
             </button>
           </div>
 
-          {delta && (
-            <div className="flex flex-wrap gap-2 font-mono text-[11px]">
-              <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
-                +{delta.added ?? 0} baru
-              </span>
-              <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
-                ~{delta.modified ?? 0} diubah
-              </span>
-              <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-muted">
-                -{delta.removed ?? 0} dihapus
-              </span>
-              <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-muted">
-                ={delta.unchanged ?? 0} identik (dilewati, ikut stok)
-              </span>
-              {status.metadata?.build_prop_delta?.yuv_buckets_added ? (
-                <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
-                  +{status.metadata.build_prop_delta.yuv_buckets_added} YUV buckets (
-                  {status.metadata.build_prop_delta.properties_added ?? status.yuvPropsCount} prop)
-                </span>
-              ) : null}
-            </div>
-          )}
+          <div className="flex flex-wrap gap-2 font-mono text-[11px]">
+            <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
+              +{status.addedCount} baru
+            </span>
+            <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
+              ~{status.modifiedCount} diubah
+            </span>
+            <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-muted">
+              {status.metadata?.file_counts?.symlinks ?? 5} symlink
+            </span>
+            <span className="px-2 py-0.5 rounded bg-entry-bg border border-border text-fg">
+              {status.metadata?.system_prop?.mali_platform_props ?? 2} platform +{" "}
+              {status.metadata?.system_prop?.yuv_buckets_merged ?? 12} YUV +{" "}
+              {status.metadata?.system_prop?.gpu_profiler_props ?? 8} profiler (
+              {status.yuvPropsCount} prop)
+            </span>
+          </div>
 
           {syncMsg && (
             <div className="text-fg bg-entry-bg border border-border rounded-md px-2.5 py-1.5">
@@ -811,8 +779,8 @@ export default function R54PatcherPage() {
             {filteredFiles.length === 0 && (
               <div className="col-span-full text-muted text-center py-3">
                 {status.totalCount === 0
-                  ? "Belum ada manifest r54p1. Klik Sync dari GitHub."
-                  : "Tidak ada library yang cocok dengan filter."}
+                  ? "Belum ada manifest r56p0. Klik Sync dari GitHub."
+                  : "Tidak ada file yang cocok dengan filter."}
               </div>
             )}
           </div>
@@ -882,7 +850,7 @@ export default function R54PatcherPage() {
           ? stageLabel
             ? `Memproses — ${stageLabel}`
             : "Memproses…"
-          : "Patch vendor.img (r54p1)"}
+          : "Patch vendor.img (r56p0)"}
       </button>
 
       {/* Progress bar */}
@@ -906,16 +874,13 @@ export default function R54PatcherPage() {
         <section className="bg-md-surface-low border border-md-outline-variant rounded-2xl p-4 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-sm">
-              <div className="font-semibold">Image vendor Advan X1 r54p1 siap diunduh</div>
+              <div className="font-semibold">Image vendor Advan X1 r56p0 siap diunduh</div>
               <div className="text-xs text-muted font-mono mt-0.5">
                 {doneState.result.outputName} · {formatBytes(doneState.result.outputSize)} ·{" "}
                 {doneState.result.inputFormat.toUpperCase()}
                 {doneState.result.inputWasSparse ? " (sparse)" : " (raw)"} ·{" "}
-                {doneState.result.overlaidCount} lib64 · {doneState.result.seLinuxRulesAdded}{" "}
+                {doneState.result.overlaidCount} file · {doneState.result.seLinuxRulesAdded}{" "}
                 SELinux · {doneState.result.propsMerged} prop
-                {doneState.result.gpuSpoof && doneState.result.gpuSpoof !== "default"
-                  ? ` · spoof ${doneState.result.gpuSpoof.toUpperCase()}`
-                  : ""}
               </div>
             </div>
             <a
@@ -937,7 +902,7 @@ export default function R54PatcherPage() {
               bagian vendor img.
             </div>
             <div className="text-muted">
-              # Nonaktifkan modul GPU bentrok (mis. mali_panfrost_vk13) sebelum boot dengan r54p1.
+              # Nonaktifkan modul GPU bentrok (mis. mali_panfrost_vk13) sebelum boot dengan r56p0.
             </div>
           </div>
         </section>
@@ -946,7 +911,7 @@ export default function R54PatcherPage() {
       {/* Log console */}
       <section className="flex-1 min-h-[220px] max-h-[380px] bg-md-surface-lowest border border-md-outline-variant rounded-2xl overflow-y-auto p-3 font-mono text-xs leading-5 text-log-fg">
         {logLines.length === 0 ? (
-          <span className="text-muted">Log proses patch r54p1 akan muncul di sini.</span>
+          <span className="text-muted">Log proses patch r56p0 akan muncul di sini.</span>
         ) : (
           <pre className="whitespace-pre-wrap break-all m-0">
             {logLines.join("\n")}

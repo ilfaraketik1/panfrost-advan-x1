@@ -294,7 +294,7 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
   const inputName = sanitizeFilename(uploadedFile.originalname, "vendor.img");
   const requestedOut = String(req.body?.outputName ?? "").trim();
   const parsedIn = path.parse(inputName);
-  const defaultOut = `${parsedIn.name}_advan_x1_r54p1${parsedIn.ext || ".img"}`;
+  const defaultOut = `${parsedIn.name}_advan_x1_r56p0${parsedIn.ext || ".img"}`;
   const outputName = sanitizeFilename(requestedOut || defaultOut, defaultOut);
 
   const jobId = crypto.randomUUID();
@@ -376,7 +376,7 @@ app.post("/api/r54/patch", upload.single("image"), async (req, res) => {
     await fsp.rm(jobDir, { recursive: true, force: true });
     sendEvent({
       type: "error",
-      message: (err as Error).message || "R54 patch failed.",
+      message: (err as Error).message || "Mali r56p0 patch failed.",
     });
   } finally {
     await fsp.rm(path.dirname(uploadedFile.path), { recursive: true, force: true });

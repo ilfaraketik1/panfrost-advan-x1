@@ -1,6 +1,9 @@
-# Mali r54p1: the 12 YUV buckets r54p1 reads that r38p1 never did (RS4 crDroid 20260908, measured
-# there: without them 6 recordable configs and camera GL pipelines fail; with them 47). The RGB
-# buckets above are this device's own and are deliberately left unchanged.
+# Mali r56p0 vc31 platform config properties
+vendor.mali.platform.config=/vendor/etc/mali_platform.config
+vendor.mali.platform_agt_frequency_khz=13000
+
+# Advan X1 EGL YUV buckets carried forward from r54p1 (12 buckets / 24 properties)
+# Covers all 5 buckets in rs4 r56p0 plus 7 additional HDR/10-bit/planar YUV buckets.
 ro.vendor.arm.egl.configs.nv12.hal_format=0x200
 ro.vendor.arm.egl.configs.nv12.recordable=true
 ro.vendor.arm.egl.configs.nv21.hal_format=0x201
@@ -25,3 +28,13 @@ ro.vendor.arm.egl.configs.yuv420.hal_format=0x208
 ro.vendor.arm.egl.configs.yuv420.recordable=true
 ro.vendor.arm.egl.configs.yvu420.hal_format=0x20e
 ro.vendor.arm.egl.configs.yvu420.recordable=true
+
+# GPU profiler properties added in r56p0 vc31
+graphics.gpu.profiler.support=true
+graphics.gpu.profiler.support.gpu_counters=true
+graphics.gpu.profiler.support.gpu_counters.period=true
+graphics.gpu.profiler.support.gpu_counters.groups=true
+graphics.gpu.profiler.support.gpu_counters.zeroes_optimization=true
+graphics.gpu.profiler.support.gpu_frequency=true
+graphics.gpu.profiler.support.render_stages=true
+graphics.gpu.profiler.support.render_stages.queue_submit=true

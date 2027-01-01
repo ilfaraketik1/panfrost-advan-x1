@@ -3,7 +3,7 @@
 Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** serba-lengkap untuk memodifikasi image partisi **Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan **5 alat terintegrasi** dalam satu aplikasi:
 
 1. **Mesa Panfrost & PanVK (`#mesa`)** — menyisipkan 5 library Mesa OpenGL ES & Vulkan dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1) (`advan-x1-latest`) ke `vendor.img`.
-2. **Mali-G57 r54p1 Patcher (`#r54`)** — upgrade stack grafis Mali `r38p1 → r54p1` (paket delta **6 library `arm64-v8a`**: 4 baru + 2 diubah, + 12 YUV bucket EGL + aturan SELinux `file_contexts.add`) dari [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54), lengkap dengan opsi **GPU spoof** (`Mali-G57 MC2 (Default)`, `Mali-G720 MC8`, `Mali-G925-Immortalis MC12`).
+2. **Mali-G57 r56p0 Patcher (`#r54`)** — upgrade stack grafis Mali `r38p1 → r56p0-19eac0` **vc31** (donor `Samsung SM-A076B`: **26 file** — 22 baru + 4 diubah — **+ 5 symlink**, 2 properti platform Mali + 12 YUV bucket EGL + 8 properti GPU profiler, aturan SELinux `file_contexts.add` & `sepolicy.rule`) dari [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload) (`r56p0-latest`).
 3. **OC Panel (Hz) (`#refresh`)** — patch refresh rate panel ICNL9922 (BOE678) pada `vendor_boot.img` v4 (mode 3/4/5 slot, 5–165 Hz).
 4. **Boot Logo Editor (`#logo`)** — inspect, ganti gambar, ekspor PNG, dan rebuild `logo.img` MediaTek (magic `0x58881688`), diintegrasikan dari [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo).
 5. **DTB Editor (`#dtb`)** — edit topologi cluster CPU, slot CSRAM, kapasitas EAS, dan DTS pada `vendor_boot.img` v3/v4 MT6789, diintegrasikan dari [`Anomali1304/DTB_Editor`](https://github.com/Anomali1304/DTB_Editor).
@@ -33,8 +33,8 @@ Build terbaru **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`) dipublikasikan ke *
 | Graphics Mapper | HIDL Mapper 4.0 (`ro.hardware.gralloc=common`) |
 | Partisi `/vendor` | `erofs` / `ext4` raw (`415024K / 415024K` pada stok EROFS) |
 | Loader stok | `ro.hardware.egl=meow`, `ro.hardware.vulkan=mali`, `ro.opengles.version=196610` |
-| SELinux Policy (r54p1) | `202504` (`genfs_labels_version: 202504`) |
-| Konteks SELinux HAL | `u:object_r:same_process_hal_file:s0` |
+| SELinux Policy (r56p0) | `202504` (`genfs_labels_version: 202504`) |
+| Konteks SELinux HAL / Exec / Config | `same_process_hal_file:s0`, `hal_graphics_allocator_default_exec:s0`, `vendor_configs_file:s0` |
 
 ## Detail Alat Terintegrasi
 
@@ -61,29 +61,21 @@ Mode loader grafis (`vendor/build.prop`):
 | **Aktifkan PanVK (Vulkan)** | `ro.hardware.vulkan=panvk`<br>`ro.hwui.use_vulkan=true` | Mengaktifkan Vulkan PanVK sambil mempertahankan GLES stok (`meow`). |
 | **Panfrost + PanVK (Full Mesa)** | `ro.hardware.egl=mesa`<br>`ro.hardware.vulkan=panvk`<br>`ro.opengles.version=196610` | Mengaktifkan Mesa penuh untuk OpenGL ES dan Vulkan. |
 
-### 2. Mali-G57 r54p1 Patcher (`#r54`)
+### 2. Mali-G57 r56p0 Patcher (`#r54`)
 
-Diambil dari rilis [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/tag/r54p1-latest) (`r54p1-latest`, mode **delta-only**) berisi **6 library `arm64-v8a`** yang berbeda dari baseline `r38p1` (verifikasi SHA-256 arsip **dan** seluruh 6 file terhadap `advan-x1-manifest-r54p1-delta.txt`):
+Diambil dari rilis [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload/releases/tag/r56p0-latest) (`r56p0-latest`, `r56p0-19eac0` **vc31** dari donor `Samsung SM-A076B`) berisi **26 file regular + 5 symlink** (`arm64-v8a`), diverifikasi SHA-256 arsip `advan-x1-payload-r38-to-r56p0-packaged.zip` **dan** seluruh 26 file terhadap `advan-x1-manifest-r56p0.txt`:
 
-- **Ditambahkan (4)**: `android.hardware.graphics.common-V6-ndk.so`, `libmtk_mali_user.so`, `libr54shim.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`
-- **Diubah (2)**: `egl/mt6789/libGLES_mali.so`, `libgpud.so`
-- **Dihapus (0)**: `lib64/libladder.so` tetap dipertahankan seperti di vendor `r54p1` asli
-- **Identik (65)**: dilewati (tetap memakai library stok `r38p1` di `vendor.img`)
-- **EGL YUV (`system.prop` / `egl-yuv-buckets.prop`)**: 12 YUV bucket (24 properti `ro.vendor.arm.egl.configs.*`) untuk pipeline kamera & recording pada `r54p1`.
-- **SELinux (`file_contexts.add`)**: menambahkan 3 aturan `u:object_r:same_process_hal_file:s0` untuk `libmtk_mali_user.so`, `libr54shim.so`, dan `vendor.mediatek.hardware.graphics-V1-ndk.so`.
+- **Ditambahkan (22)**: `libr56shim.so`, `libged.so`, `mt6789/libmtk_mali_user.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`, `arm.graphics-V5-ndk.so`, `android.hardware.graphics.common-V7-ndk.so`, `hw/android.hardware.graphics.allocator-V2-mediatek.so`, `hw/mapper.donor.so`, `hw/mapper.mediatek.so`, `hw/mt6789/android.hardware.graphics.mapper@4.0-impl-rom.so`, 4 binary `bin/hw/*` (`0755`, termasuk wrapper `allocator@4.0-service-mediatek.hidl.mt6789`), serta 8 file `etc/` (`mali_platform.config`, `vintf/manifest/*`, `gralloc/*.xml`).
+- **Diubah (4)**: `lib64/egl/mt6789/libGLES_mali.so` (52.03 MB), `lib64/hw/mt6789/vulkan.mali.so`, `lib64/libgpud.so`, `lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so`.
+- **Symlink (5)**: `lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`, `lib64/hw/mt6789/android.hardware.graphics.allocator-V2-mediatek.so`, `lib64/hw/mt6789/mapper.mediatek.so`, `lib64/hw/vulkan.mali.so`, `lib64/libmtk_mali_user.so`.
+- **Properti sistem (`system.prop` / `egl-yuv-buckets.prop`)**: 2 properti platform Mali + 12 YUV bucket EGL (24 properti `ro.vendor.arm.egl.configs.*`) + 8 properti GPU profiler (`graphics.gpu.profiler.*`) = **34 properti**.
+- **SELinux (`file_contexts.add` + `sepolicy.rule`)**: menambahkan aturan `u:object_r:same_process_hal_file:s0` (`lib64/`), `u:object_r:hal_graphics_allocator_default_exec:s0` (`bin/hw/`), dan `u:object_r:vendor_configs_file:s0` (`etc/`).
+- **Kompatibilitas GPU spoof**: memakai nama bawaan **Mali-G57 MC2 (Default)**. Offset spoof biner khusus `r54p1` tidak aktif pada `r56p0-19eac0` agar driver tidak corrupt.
 
-Opsi GPU spoof (`libGLES_mali.so` r54p1):
-
-| Opsi | Keterangan |
-|---|---|
-| **Mali-G57 MC2 (Default)** | Tanpa spoof — memakai nama GPU bawaan Mali-G57 MC2. |
-| **Mali-G720 MC8** | Patch signature & nama renderer menjadi `Mali-G720 MC8` dengan verifikasi SHA-256 pasca-patch. |
-| **Mali-G925-Immortalis MC12** | Patch signature & nama renderer menjadi `Mali-G925-Immortalis MC12` dengan verifikasi SHA-256 pasca-patch. |
-
-Opsi patch tambahan r54p1:
-- Tambahkan 12 YUV bucket EGL (24 properti `ro.vendor.arm.egl.configs.*`) ke `vendor/build.prop`
-- Tambahkan 3 aturan SELinux dari `file_contexts.add`
-- Verifikasi SHA-256 seluruh 6 library delta sebelum menyalin
+Opsi patch tambahan r56p0:
+- Tambahkan 34 properti platform Mali, 12 YUV bucket EGL & GPU profiler ke `vendor/build.prop`
+- Tambahkan aturan SELinux `file_contexts.add` & pastikan izin eksekusi `0755` pada `bin/hw/*`
+- Verifikasi SHA-256 seluruh 26 file payload sebelum menyalin
 - Pastikan properti loader stok Mali (`ro.hardware.egl=meow`, `ro.hardware.vulkan=mali`, `ro.hardware.gralloc=common`) — opsional
 
 ### 3. OC Panel (Hz) (`#refresh`)
@@ -108,20 +100,20 @@ Diintegrasikan dari [`Anomali1304/DTB_Editor`](https://github.com/Anomali1304/DT
 
 ## Fitur Utama
 
-- **5 halaman terpisah** dengan navigasi tab horizontal yang dapat di-scroll (**Mesa Panfrost**, **Mali r54p1**, **OC Panel (Hz)**, **Boot Logo**, **DTB Editor**; hash URL `#mesa`, `#r54`, `#refresh`, `#logo`, `#dtb`).
+- **5 halaman terpisah** dengan navigasi tab horizontal yang dapat di-scroll (**Mesa Panfrost**, **Mali r56p0**, **OC Panel (Hz)**, **Boot Logo**, **DTB Editor**; hash URL `#mesa`, `#r54`, `#refresh`, `#logo`, `#dtb`).
 - **Deteksi otomatis format `vendor.img`** (`sparse`, raw `EROFS`, raw `ext4`) di Web maupun APK (`PartitionDetector.kt`).
 - **Repack EROFS & ext4 lengkap**:
   - Web: toolchain statis Linux `x86_64` di `bin/Linux/x86_64/` (`simg2img`, `extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) + `debugfs` sistem untuk input `ext4`.
   - Android APK: toolchain `arm64-v8a` (`extract.erofs`, `mkfs.erofs`, `mke2fs`, `e2fsdroid`, `img2simg`) + biner statis musl `e2fsck`, `resize2fs`, dan `tune2fs` untuk pipeline `ext4` (`none` / `compact`).
 - **Opsi repack EROFS lanjutan**: kompresi (`lz4`, `lz4hc`, `lzma`, `deflate`, `zstd`), level `0–9`, dan fixed UTC timestamp.
-- **Inspektor payload & sync**: pencarian/filter `Semua / Baru / Diubah` pada 6 library delta r54p1, daftar 24 properti EGL YUV, serta tombol **Sync dari GitHub**.
-- **Tema Dark / Light**, streaming log real-time (`application/x-ndjson`), dan tautan unduh langsung.
+- **Inspektor payload & sync**: pencarian/filter `Semua / Baru / Diubah` pada 26 file payload `r56p0` vc31, daftar 34 properti platform, EGL YUV & GPU profiler, serta tombol **Sync dari GitHub**.
+- **Tema Material 3 / Dark / Light**, streaming log real-time (`application/x-ndjson`), dan tautan unduh langsung.
 
 ## Cara Flashing
 
 > **PERINGATAN:** Memodifikasi partisi `vendor`, `vendor_boot`, atau `logo` dapat menyebabkan bootloop atau brick. Selalu simpan backup **`vendor.img`**, **`vendor_boot.img`**, **`logo.img`**, dan **`vbmeta.img`** stok sebelum flashing.
 
-Pastikan **bootloader terbuka (unlocked)** dan verity/verification pada `vbmeta` dinonaktifkan terlebih dahulu. Nonaktifkan juga modul GPU yang bentrok (misalnya `mali_panfrost_vk13`) sebelum boot dengan Mali `r54p1`.
+Pastikan **bootloader terbuka (unlocked)** dan verity/verification pada `vbmeta` dinonaktifkan terlebih dahulu. Nonaktifkan juga modul GPU yang bentrok (misalnya `mali_panfrost_vk13`) sebelum boot dengan Mali `r56p0`.
 
 ### Via Fastboot
 
@@ -166,10 +158,10 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 | `GET` | `/api/status` | Status manifest Mesa, daftar 5 library, checksum SHA-256, dan toolchain. |
 | `POST` | `/api/payload/sync` | Unduh ulang `mesa-advan-x1.zip` (`advan-x1-latest`), verifikasi SHA-256, ekstrak ke `payload/vendor/`. |
 | `POST` | `/api/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mesa, streaming log (`application/x-ndjson`). |
-| `GET` | `/api/r54/status` | Status manifest delta `r54p1`, daftar 6 library, 24 properti EGL YUV, aturan `file_contexts.add`, dan toolchain. |
-| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r54p1-packaged.zip` (`r54p1-latest`), verifikasi SHA-256 arsip + 6 file delta, ekstrak ke `payload_r54/vendor/`. |
-| `POST` | `/api/r54/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mali `r54p1` (+ opsi GPU spoof), streaming log (`application/x-ndjson`). |
-| `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch (Mesa maupun `r54p1`). |
+| `GET` | `/api/r54/status` | Status manifest `r56p0` vc31, daftar 26 file + 5 symlink, 34 properti platform/EGL YUV/profiler, aturan `file_contexts.add`, dan toolchain. |
+| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r38-to-r56p0-packaged.zip` (`r56p0-latest`), verifikasi SHA-256 arsip + 26 file, ekstrak ke `payload_r54/vendor/`. |
+| `POST` | `/api/r54/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mali `r56p0` vc31, streaming log (`application/x-ndjson`). |
+| `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch (Mesa maupun `r56p0`). |
 
 > Catatan: **OC Panel (Hz)**, **Boot Logo Editor**, dan **DTB Editor** versi web diproses langsung di browser (client-side) tanpa mengunggah image ke server.
 
@@ -183,10 +175,10 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 ├── apk/                             # Proyek Android Kotlin + Jetpack Compose (com.driver.ax1)
 │   └── app/src/main/java/com/
 │       ├── driver/ax1/
-│       │   ├── MainActivity.kt      # Shell 5-tab (Mesa, r54p1, OC Panel, Boot Logo, DTB)
+│       │   ├── MainActivity.kt      # Shell 5-tab (Mesa, r56p0, OC Panel, Boot Logo, DTB)
 │       │   └── core/
 │       │       ├── Patcher.kt           # Pipeline patch Mesa (assets/vendor/)
-│       │       ├── R54Patcher.kt        # Pipeline patch Mali r54p1 (assets/r54/vendor/)
+│       │       ├── R54Patcher.kt        # Pipeline patch Mali r56p0 vc31 (assets/r54/vendor/)
 │       │       ├── RefreshPatcher.kt    # Patcher refresh rate panel vendor_boot.img v4
 │       │       ├── Ext4Support.kt       # Pipeline ext4 raw/compact (e2fsck, resize2fs, tune2fs)
 │       │       └── PartitionDetector.kt # Deteksi otomatis header EROFS / ext4 / sparse
@@ -194,14 +186,14 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 │       └── dtb/editor/              # Modul DTB Editor (dari Anomali1304/DTB_Editor)
 ├── bin/Linux/x86_64/                # Toolchain statis Linux x86_64 (erofs-utils & android-tools)
 ├── payload/                         # Payload Mesa Panfrost & PanVK (5 lib64)
-├── payload_r54/                     # Payload delta Mali-G57 r54p1 (6 lib64 + manifest + prop + SELinux)
+├── payload_r54/                     # Payload Mali-G57 r56p0 vc31 (26 file + 5 symlink + manifest + prop + SELinux)
 ├── server/
 │   ├── patcher.ts                   # Pipeline patch Mesa & helper EROFS/ext4 bersama
-│   └── r54Patcher.ts                # Sync, verifikasi SHA-256 delta, GPU spoof, & patch r54p1
+│   └── r54Patcher.ts                # Sync, verifikasi SHA-256 r56p0 vc31, & patch Mali r56p0
 ├── server.ts                        # Server Express + Vite middleware
 └── src/
     ├── App.tsx                      # Shell AX1 DRIVER, navigasi 5-tab (#mesa/#r54/#refresh/#logo/#dtb)
-    ├── R54PatcherPage.tsx           # Halaman Mali r54p1 Patcher + opsi GPU spoof
+    ├── R54PatcherPage.tsx           # Halaman Mali r56p0 vc31 Patcher
     ├── RefreshPatcherPage.tsx       # Halaman OC Panel (Hz)
     ├── refreshPatcher.ts            # Engine patch vendor_boot.img v4 (ICNL9922)
     ├── LogoEditorPage.tsx           # Halaman Boot Logo Editor (Web)
@@ -223,7 +215,7 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 **Repositori & Komponen:**
 - **Repository AX1 DRIVER**: [`ilfaraketik1/panfrost-advan-x1`](https://github.com/ilfaraketik1/panfrost-advan-x1) (berbasis MaliVK13Patcher)
 - **Payload Mesa Panfrost & PanVK (Advan X1)**: [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1)
-- **Payload Mali-G57 r54p1 (Advan X1)**: [`ilfaraketik1/advan-x1-payload-r54`](https://github.com/ilfaraketik1/advan-x1-payload-r54)
+- **Payload Mali-G57 r56p0 (Advan X1)**: [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload)
 - **Tool Boot Logo (`logo.img`)**: [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo)
 - **Tool DTB Editor (`vendor_boot.img` / CPU Cluster)**: [`Anomali1304/DTB_Editor`](https://github.com/Anomali1304/DTB_Editor)
 - **`extract.erofs`, `mkfs.erofs`**: [`sekaiacg/erofs-utils`](https://github.com/sekaiacg/erofs-utils) (GPL-2.0)

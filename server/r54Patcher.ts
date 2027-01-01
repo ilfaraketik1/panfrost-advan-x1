@@ -12,6 +12,7 @@ import {
   buildStockSafeErofsArgs,
   compareErofsSuperblocks,
   detectImage,
+  ensureFileContextsEntries,
   ensureFsConfigEntries,
   findDebugfs,
   formatErofsSuperblock,
@@ -26,79 +27,77 @@ import {
   runCmd,
 } from "./patcher.ts";
 
-export const R54_REPO_URL = "https://github.com/ilfaraketik1/advan-x1-payload-r54";
-export const R54_RELEASE_TAG = "r54p1-latest";
+export const R54_REPO_URL = "https://github.com/ilfaraketik1/r56p0-payload";
+export const R54_RELEASE_TAG = "r56p0-latest";
 export const R54_RELEASE_BASE = `${R54_REPO_URL}/releases/download/${R54_RELEASE_TAG}`;
 export const R54_RAW_BASE =
-  "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main";
+  "https://raw.githubusercontent.com/ilfaraketik1/r56p0-payload/main";
 export const R54_SELINUX_CONTEXT = "u:object_r:same_process_hal_file:s0";
+export const R54_EXEC_SELINUX_CONTEXT = "u:object_r:hal_graphics_allocator_default_exec:s0";
+export const R54_CONFIG_SELINUX_CONTEXT = "u:object_r:vendor_configs_file:s0";
 export const R54_PAYLOAD_DIR_NAME = "payload_r54";
-export const R54_ZIP_NAME = "advan-x1-payload-r54p1-packaged.zip";
-export const R54_MANIFEST_NAME = "advan-x1-manifest-r54p1.txt";
-export const R54_DELTA_MANIFEST_NAME = "advan-x1-manifest-r54p1-delta.txt";
+export const R54_ZIP_NAME = "advan-x1-payload-r38-to-r56p0-packaged.zip";
+export const R54_MANIFEST_NAME = "advan-x1-manifest-r56p0.txt";
+export const R54_DELTA_MANIFEST_NAME = "advan-x1-manifest-r56p0-delta.txt";
+export const R54_MIGRATION_MANIFEST_NAME = "advan-x1-manifest-r38p1-to-r56p0.txt";
 export const R54_YUV_PROP_FILE = "system.prop";
 
+export const R56_SYMLINKS: Array<{ relPath: string; target: string }> = [
+  {
+    relPath: "lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
+    target: "mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
+  },
+  {
+    relPath: "lib64/hw/mt6789/android.hardware.graphics.allocator-V2-mediatek.so",
+    target: "../android.hardware.graphics.allocator-V2-mediatek.so",
+  },
+  { relPath: "lib64/hw/mt6789/mapper.mediatek.so", target: "../mapper.mediatek.so" },
+  { relPath: "lib64/hw/vulkan.mali.so", target: "mt6789/vulkan.mali.so" },
+  { relPath: "lib64/libmtk_mali_user.so", target: "mt6789/libmtk_mali_user.so" },
+];
+
 const R54_ADDED_FILES = new Set([
-  "lib64/android.hardware.graphics.common-V6-ndk.so",
-  "lib64/libmtk_mali_user.so",
-  "lib64/libr54shim.so",
+  "lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-rom.so",
+  "lib64/libr56shim.so",
+  "lib64/libged.so",
+  "lib64/mt6789/libmtk_mali_user.so",
   "lib64/vendor.mediatek.hardware.graphics-V1-ndk.so",
+  "lib64/arm.graphics-V5-ndk.so",
+  "lib64/android.hardware.graphics.common-V7-ndk.so",
+  "lib64/hw/android.hardware.graphics.allocator-V2-mediatek.so",
+  "lib64/hw/mapper.donor.so",
+  "lib64/hw/mapper.mediatek.so",
+  "bin/hw/android.hardware.graphics.allocator-V2-service-mediatek",
+  "bin/hw/android.hardware.graphics.allocator@4.0-service-mediatek",
+  "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789",
+  "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.mt6789",
+  "etc/mali_platform.config",
+  "etc/vintf/manifest/manifest_allocator.xml",
+  "etc/vintf/manifest/mapper.mediatek.xml",
+  "etc/gralloc/cam.xml",
+  "etc/gralloc/dpu.xml",
+  "etc/gralloc/dpu_aeu.xml",
+  "etc/gralloc/gpu.xml",
+  "etc/gralloc/vpu.xml",
 ]);
 
 const R54_MODIFIED_FILES = new Set([
   "lib64/egl/mt6789/libGLES_mali.so",
+  "lib64/hw/mt6789/vulkan.mali.so",
   "lib64/libgpud.so",
+  "lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
 ]);
 
 export const R54_GPU_SPOOFS = ["default", "g720", "g925"] as const;
 export type R54GpuSpoof = (typeof R54_GPU_SPOOFS)[number];
 
 const MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so";
-const MALI_DRIVER_EXPECTED_SIZE = 51382617;
+// Spoof offsets previously targeted r54p1 (51,382,617 B) and are incompatible with r56p0-19eac0 (52,034,337 B).
+const MALI_R54P1_DRIVER_EXPECTED_SIZE = 51382617;
 
-interface BinaryPatchChunk {
-  offset: number;
-  oldHex: string;
-  newHex: string;
+function fileModeForRel(relPath: string): string {
+  return relPath.startsWith("bin/") ? "0755" : "0644";
 }
-
-const MALI_SPOOF_PATCHES: Record<
-  Exclude<R54GpuSpoof, "default">,
-  { label: string; sha256: string; chunks: BinaryPatchChunk[] }
-> = {
-  g720: {
-    label: "Mali-G720 MC8",
-    sha256: "29b82be9e8ce07abf19df68eda48fdca5bf897f6e78cffae8de9662eedff84e3",
-    chunks: [
-      { offset: 0x00000098, oldHex: "f449", newHex: "0e4a" },
-      { offset: 0x000000a0, oldHex: "f449", newHex: "0e4a" },
-      {
-        offset: 0x008c4a00,
-        oldHex: "00000000000000000000000000",
-        newHex: "4d616c692d47373230204d4338",
-      },
-      { offset: 0x01ee56d8, oldHex: "2212", newHex: "e24e" },
-      { offset: 0x01ee56db, oldHex: "b0", newHex: "f0" },
-      { offset: 0x01ee56dd, oldHex: "7412", newHex: "0028" },
-    ],
-  },
-  g925: {
-    label: "Mali-G925-Immortalis MC12",
-    sha256: "2d6c290f4b1dde1a30f44a31b88d91611c8a4840136914f4301c19518875c0c2",
-    chunks: [
-      { offset: 0x00000098, oldHex: "f449", newHex: "1b4a" },
-      { offset: 0x000000a0, oldHex: "f449", newHex: "1b4a" },
-      {
-        offset: 0x008c4a00,
-        oldHex: "0000000000000000000000000000000000000000000000000000",
-        newHex: "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
-      },
-      { offset: 0x01ee56d8, oldHex: "2212", newHex: "e24e" },
-      { offset: 0x01ee56db, oldHex: "b0", newHex: "f0" },
-      { offset: 0x01ee56dd, oldHex: "7412", newHex: "0028" },
-    ],
-  },
-};
 
 const STOCK_MALI_PROPS: Array<[string, string]> = [
   ["ro.hardware.egl", "meow"],
@@ -198,41 +197,13 @@ async function applyGpuSpoof(
   log: LogFn,
 ): Promise<void> {
   if (spoof === "default") return;
-  const spec = MALI_SPOOF_PATCHES[spoof];
   const st = await fsp.stat(targetPath);
-  if (st.size !== MALI_DRIVER_EXPECTED_SIZE) {
+  if (st.size !== MALI_R54P1_DRIVER_EXPECTED_SIZE) {
     throw new PatchError(
-      `Ukuran libGLES_mali.so tidak sesuai untuk spoof ${spec.label} (dapat ${st.size} byte, diharapkan ${MALI_DRIVER_EXPECTED_SIZE} byte).`,
+      `Spoof GPU biner (${spoof.toUpperCase()}) hanya tersedia untuk r54p1 (${MALI_R54P1_DRIVER_EXPECTED_SIZE.toLocaleString()} byte) dan tidak kompatibel dengan Mali r56p0-19eac0 (${st.size.toLocaleString()} byte). Gunakan Mali-G57 MC2 (Default).`,
     );
   }
-
-  const fh = await fsp.open(targetPath, "r+");
-  try {
-    for (const chunk of spec.chunks) {
-      const expectedOld = Buffer.from(chunk.oldHex, "hex");
-      const actualOld = Buffer.alloc(expectedOld.length);
-      await fh.read(actualOld, 0, expectedOld.length, chunk.offset);
-      if (!actualOld.equals(expectedOld)) {
-        throw new PatchError(
-          `Signature libGLES_mali.so tidak cocok di offset 0x${chunk.offset.toString(16)} untuk spoof ${spec.label}. Pastikan memakai payload r54p1 bawaan.`,
-        );
-      }
-    }
-    for (const chunk of spec.chunks) {
-      const newBytes = Buffer.from(chunk.newHex, "hex");
-      await fh.write(newBytes, 0, newBytes.length, chunk.offset);
-    }
-  } finally {
-    await fh.close();
-  }
-
-  const actualSha = await sha256File(targetPath);
-  if (actualSha !== spec.sha256) {
-    throw new PatchError(
-      `Verifikasi SHA-256 pasca-spoof ${spec.label} gagal: diharapkan ${spec.sha256.slice(0, 12)}, got ${actualSha.slice(0, 12)}.`,
-    );
-  }
-  log(`  spoof applied: ${spec.label} (SHA-256 ${actualSha.slice(0, 12)}... OK)`);
+  log("  spoof skipped: r56p0-19eac0 uses default Mali-G57 MC2");
 }
 
 async function appendFileContextsRules(
@@ -267,17 +238,17 @@ async function appendFileContextsRules(
     const kept = lines.filter((ln) => ln.trim().length > 0);
     kept.push(...additions);
     await fsp.writeFile(fileContextsPath, kept.join("\n") + "\n", "utf-8");
-    log(`  added ${additions.length} SELinux r54p1 rule(s) from file_contexts.add`);
+    log(`  added ${additions.length} SELinux r56p0 rule(s) from file_contexts.add`);
   } else {
-    log("  all SELinux r54p1 rules already present in vendor_file_contexts");
+    log("  all SELinux r56p0 rules already present in vendor_file_contexts");
   }
   return additions.length;
 }
 
 function resolveActiveManifestPath(r54Root: string): string {
-  const deltaPath = path.join(r54Root, R54_DELTA_MANIFEST_NAME);
-  if (fs.existsSync(deltaPath)) return deltaPath;
-  return path.join(r54Root, R54_MANIFEST_NAME);
+  const fullPath = path.join(r54Root, R54_MANIFEST_NAME);
+  if (fs.existsSync(fullPath)) return fullPath;
+  return path.join(r54Root, R54_DELTA_MANIFEST_NAME);
 }
 
 export async function getR54PayloadStatus(repoRoot: string = REPO_ROOT) {
@@ -386,21 +357,25 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
       shaRes,
       manifestRes,
       deltaManifestRes,
+      migrationManifestRes,
       fcRawRes,
       fcReleaseRes,
       metaRawRes,
       metaReleaseRes,
       yuvRes,
+      sepolicyRawRes,
     ] = await Promise.all([
       fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}`, { redirect: "follow" }),
       fetch(`${R54_RELEASE_BASE}/${R54_ZIP_NAME}.sha256`, { redirect: "follow" }),
       fetch(`${R54_RELEASE_BASE}/${R54_MANIFEST_NAME}`, { redirect: "follow" }),
-      fetch(`${R54_RAW_BASE}/${R54_DELTA_MANIFEST_NAME}`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/${R54_DELTA_MANIFEST_NAME}`, { redirect: "follow" }),
+      fetch(`${R54_RELEASE_BASE}/${R54_MIGRATION_MANIFEST_NAME}`, { redirect: "follow" }),
       fetch(`${R54_RAW_BASE}/payload/file_contexts.add`, { redirect: "follow" }),
       fetch(`${R54_RELEASE_BASE}/file_contexts.add`, { redirect: "follow" }),
       fetch(`${R54_RAW_BASE}/payload/payload-metadata.json`, { redirect: "follow" }),
       fetch(`${R54_RELEASE_BASE}/payload-metadata.json`, { redirect: "follow" }),
       fetch(`${R54_RAW_BASE}/payload/egl-yuv-buckets.prop`, { redirect: "follow" }),
+      fetch(`${R54_RAW_BASE}/payload/sepolicy.rule`, { redirect: "follow" }),
     ]);
 
     if (!zipRes.ok) {
@@ -433,25 +408,24 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
 
     await runCmd("unzip", ["-o", zipPath, "-d", extractDir], () => {});
 
-    // Prefer the manifest bundled inside the zip (matches delta-only or full packaging),
-    // falling back to the raw delta manifest or release full manifest.
+    // Prefer the full 26-file manifest (includes lib64/, bin/hw/, and etc/).
     const zipSumsPath = path.join(extractDir, "SHA256SUMS.txt");
-    let deltaManifestText = "";
-    if (fs.existsSync(zipSumsPath)) {
-      deltaManifestText = await fsp.readFile(zipSumsPath, "utf-8");
+    let fullManifestText = "";
+    if (manifestRes.ok) {
+      fullManifestText = await manifestRes.text();
+    } else if (fs.existsSync(zipSumsPath)) {
+      fullManifestText = await fsp.readFile(zipSumsPath, "utf-8");
     } else if (deltaManifestRes.ok) {
-      deltaManifestText = await deltaManifestRes.text();
-    } else if (manifestRes.ok) {
-      deltaManifestText = await manifestRes.text();
+      fullManifestText = await deltaManifestRes.text();
     } else {
       throw new PatchError(
-        `Could not locate SHA256SUMS.txt inside ${R54_ZIP_NAME} or fetch manifest.`,
+        `Could not locate SHA256SUMS.txt inside ${R54_ZIP_NAME} or fetch ${R54_MANIFEST_NAME}.`,
       );
     }
 
-    const entries = parseR54Manifest(deltaManifestText);
+    const entries = parseR54Manifest(fullManifestText);
     if (entries.length === 0) {
-      throw new PatchError(`Parsed 0 entries from r54p1 delta manifest.`);
+      throw new PatchError(`Parsed 0 entries from r56p0 manifest.`);
     }
 
     // Release zip places libraries under system/vendor/lib64/...
@@ -481,7 +455,7 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
         throw new PatchError(`Unsafe path in manifest: ${entry.relPath}`);
       }
       if (!fs.existsSync(resolvedSrc)) {
-        throw new PatchError(`Required r54p1 library missing from archive: ${entry.relPath}`);
+        throw new PatchError(`Required r56p0 file missing from archive: ${entry.relPath}`);
       }
       const actualFileHash = await sha256File(resolvedSrc);
       if (actualFileHash !== entry.sha256) {
@@ -492,6 +466,7 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
       const dst = path.join(stagedVendorDir, normalized);
       await fsp.mkdir(path.dirname(dst), { recursive: true });
       await fsp.copyFile(resolvedSrc, dst);
+      await fsp.chmod(dst, entry.relPath.startsWith("bin/") ? 0o755 : 0o644);
     }
 
     const r54Root = getR54Root(repoRoot);
@@ -500,9 +475,20 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
     await fsp.rm(targetVendor, { recursive: true, force: true });
     await fsp.cp(stagedVendorDir, targetVendor, { recursive: true });
 
-    await fsp.writeFile(path.join(r54Root, R54_DELTA_MANIFEST_NAME), deltaManifestText, "utf-8");
-    if (manifestRes.ok) {
-      await fsp.writeFile(path.join(r54Root, R54_MANIFEST_NAME), await manifestRes.text(), "utf-8");
+    await fsp.writeFile(path.join(r54Root, R54_MANIFEST_NAME), fullManifestText, "utf-8");
+    if (deltaManifestRes.ok) {
+      await fsp.writeFile(
+        path.join(r54Root, R54_DELTA_MANIFEST_NAME),
+        await deltaManifestRes.text(),
+        "utf-8",
+      );
+    }
+    if (migrationManifestRes.ok) {
+      await fsp.writeFile(
+        path.join(r54Root, R54_MIGRATION_MANIFEST_NAME),
+        await migrationManifestRes.text(),
+        "utf-8",
+      );
     }
     await fsp.writeFile(path.join(r54Root, "SHA256SUMS.txt"), shaText, "utf-8");
 
@@ -530,11 +516,14 @@ export async function syncR54Payload(repoRoot: string = REPO_ROOT) {
       await fsp.writeFile(path.join(r54Root, "payload-metadata.json"), metaText, "utf-8");
     }
 
-    for (const helper of ["module.prop", "customize.sh", "post-fs-data.sh"]) {
+    for (const helper of ["module.prop", "customize.sh", "post-fs-data.sh", "sepolicy.rule"]) {
       const helperSrc = path.join(extractDir, helper);
       if (fs.existsSync(helperSrc)) {
         await fsp.copyFile(helperSrc, path.join(r54Root, helper));
       }
+    }
+    if (!fs.existsSync(path.join(extractDir, "sepolicy.rule")) && sepolicyRawRes.ok) {
+      await fsp.writeFile(path.join(r54Root, "sepolicy.rule"), await sepolicyRawRes.text(), "utf-8");
     }
 
     const systemPropSrc = path.join(extractDir, R54_YUV_PROP_FILE);
@@ -570,20 +559,20 @@ export async function patchR54Image(params: {
 
   if (!fs.existsSync(manifestPath) || !fs.existsSync(payloadVendor)) {
     throw new PatchError(
-      "Payload r54p1 belum tersedia. Klik 'Sync dari GitHub' di panel payload terlebih dahulu.",
+      "Payload r56p0 belum tersedia. Klik 'Sync dari GitHub' di panel payload terlebih dahulu.",
     );
   }
 
   const entries = parseR54Manifest(await fsp.readFile(manifestPath, "utf-8"));
   if (entries.length === 0) {
-    throw new PatchError("Manifest r54p1 kosong.");
+    throw new PatchError("Manifest r56p0 kosong.");
   }
 
   const info = await detectImage(inputPath);
   log("target: Advan X1 (MT6789 / Mali-G57 MC2 r0p1 0x9093)");
-  log(`payload: Mali-G57 r54p1 (${R54_REPO_URL} @ ${R54_RELEASE_TAG})`);
+  log(`payload: Mali-G57 r56p0 (${R54_REPO_URL} @ ${R54_RELEASE_TAG})`);
   const gpuSpoof: R54GpuSpoof = pack.gpuSpoof ?? "default";
-  log(`manifest entries: ${entries.length} library arm64-v8a`);
+  log(`manifest entries: ${entries.length} files (lib64 + bin/hw + etc) + ${R56_SYMLINKS.length} symlinks`);
   log(
     `options: applySelinuxRules=${pack.applySelinuxRules}, applyEglYuvProps=${pack.applyEglYuvProps}, enforceStockMaliProps=${pack.enforceStockMaliProps}, verifyChecksums=${pack.verifyChecksums}, gpuSpoof=${gpuSpoof}`,
   );
@@ -701,8 +690,8 @@ export async function patchR54Image(params: {
     if (fsConfig) log(`  fs_config: ${path.basename(fsConfig)}`);
     if (fileContexts) log(`  file_contexts: ${path.basename(fileContexts)}`);
 
-    onProgress?.(46, `Overlaying Mali r54p1 libraries (${entries.length} lib64)`);
-    log("[3/6] overlaying Mali-G57 r54p1 arm64-v8a libraries");
+    onProgress?.(46, `Overlaying Mali r56p0 payload (${entries.length} files + ${R56_SYMLINKS.length} symlinks)`);
+    log("[3/6] overlaying Mali-G57 r56p0 arm64-v8a libraries, allocator executables, and configs");
 
     const copied: string[] = [];
     const missing: string[] = [];
@@ -713,7 +702,7 @@ export async function patchR54Image(params: {
       const dst = path.join(vendorRoot, entry.relPath);
       if (!fs.existsSync(src)) {
         throw new PatchError(
-          `Library payload r54p1 tidak ditemukan: ${entry.relPath}. Klik 'Sync dari GitHub' terlebih dahulu.`,
+          `File payload r56p0 tidak ditemukan: ${entry.relPath}. Klik 'Sync dari GitHub' terlebih dahulu.`,
         );
       }
       if (pack.verifyChecksums) {
@@ -726,7 +715,16 @@ export async function patchR54Image(params: {
         verifiedCount++;
       }
       await fsp.mkdir(path.dirname(dst), { recursive: true });
+      try {
+        const lst = await fsp.lstat(dst);
+        if (lst.isSymbolicLink() || lst.isFile()) {
+          await fsp.unlink(dst);
+        }
+      } catch {
+        // dst doesn't exist
+      }
       await fsp.copyFile(src, dst);
+      await fsp.chmod(dst, entry.relPath.startsWith("bin/") ? 0o755 : 0o644);
       const st = await fsp.stat(src);
       const tag = entry.change === "added" ? " [NEW]" : entry.change === "modified" ? " [MOD]" : "";
       log(`  overlay${tag}: ${entry.relPath} (${st.size.toLocaleString()} bytes)`);
@@ -736,8 +734,24 @@ export async function patchR54Image(params: {
       copied.push(entry.relPath);
     }
 
+    // Create the required r56p0 symlinks (5 in vc31)
+    const symlinkPaths: string[] = [];
+    for (const link of R56_SYMLINKS) {
+      const linkPath = path.join(vendorRoot, link.relPath);
+      await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+      try {
+        await fsp.lstat(linkPath);
+        await fsp.unlink(linkPath);
+      } catch {
+        // doesn't exist yet
+      }
+      await fsp.symlink(link.target, linkPath);
+      symlinkPaths.push(link.relPath);
+      log(`  symlink: ${link.relPath} -> ${link.target}`);
+    }
+
     if (fsConfig && copied.length > 0) {
-      await ensureFsConfigEntries(fsConfig, copied, log);
+      await ensureFsConfigEntries(fsConfig, [...copied, ...symlinkPaths], log, fileModeForRel);
     }
 
     onProgress?.(60, "Updating SELinux & vendor/build.prop");
@@ -746,15 +760,44 @@ export async function patchR54Image(params: {
     if (pack.applySelinuxRules) {
       if (fileContexts && fs.existsSync(fcAddPath)) {
         const rules = parseFileContextsAdd(await fsp.readFile(fcAddPath, "utf-8"));
-        seLinuxRulesAdded = await appendFileContextsRules(fileContexts, rules, log);
+        seLinuxRulesAdded += await appendFileContextsRules(fileContexts, rules, log);
       } else if (!fileContexts) {
         log("  NOTE: no vendor_file_contexts found in unpacked image");
       } else {
         log("  NOTE: file_contexts.add not found in payload_r54/");
       }
+      if (fileContexts) {
+        const libPaths = [...copied, ...symlinkPaths].filter((p) => p.startsWith("lib64/"));
+        const binPaths = copied.filter((p) => p.startsWith("bin/"));
+        const etcPaths = copied.filter((p) => p.startsWith("etc/"));
+        if (libPaths.length > 0) {
+          seLinuxRulesAdded += await ensureFileContextsEntries(
+            fileContexts,
+            libPaths,
+            R54_SELINUX_CONTEXT,
+            log,
+          );
+        }
+        if (binPaths.length > 0) {
+          seLinuxRulesAdded += await ensureFileContextsEntries(
+            fileContexts,
+            binPaths,
+            R54_EXEC_SELINUX_CONTEXT,
+            log,
+          );
+        }
+        if (etcPaths.length > 0) {
+          seLinuxRulesAdded += await ensureFileContextsEntries(
+            fileContexts,
+            etcPaths,
+            R54_CONFIG_SELINUX_CONTEXT,
+            log,
+          );
+        }
+      }
     } else {
       log(
-        "  skipping file_contexts.add (disabled by option; pastikan seluruh .so berlabel same_process_hal_file agar tidak unlabeled:s0)",
+        "  skipping file_contexts.add (disabled by option; pastikan seluruh .so berlabel same_process_hal_file & bin/hw berlabel hal_graphics_allocator_default_exec)",
       );
     }
 
@@ -765,12 +808,12 @@ export async function patchR54Image(params: {
       if (fs.existsSync(yuvPropPath)) {
         const yuvProps = parseProp(await fsp.readFile(yuvPropPath, "utf-8"));
         for (const [k, v] of yuvProps) propMap.set(k, v);
-        log(`  loaded ${yuvProps.length} EGL YUV bucket prop(s) from ${R54_YUV_PROP_FILE}`);
+        log(`  loaded ${yuvProps.length} Mali platform, EGL YUV & GPU profiler prop(s) from ${R54_YUV_PROP_FILE}`);
       } else {
         log(`  NOTE: ${R54_YUV_PROP_FILE} not found in payload_r54/`);
       }
     } else {
-      log("  skipping EGL YUV bucket props (disabled by option)");
+      log("  skipping Mali platform & EGL YUV bucket props (disabled by option)");
     }
     if (pack.enforceStockMaliProps) {
       for (const [k, v] of STOCK_MALI_PROPS) propMap.set(k, v);
@@ -778,7 +821,7 @@ export async function patchR54Image(params: {
     const propsToMerge = Array.from(propMap.entries());
     await mergeBuildProp(buildPropPath, propsToMerge, log);
 
-    const outRaw = path.join(workdir, "vendor.r54p1.raw.img");
+    const outRaw = path.join(workdir, "vendor.r56p0.raw.img");
     onProgress?.(72, `Repacking ${info.fs.toUpperCase()} image`);
     log(`[5/6] repacking ${info.fs} image`);
     const fsUuid = crypto.randomUUID();
@@ -861,7 +904,7 @@ export async function patchR54Image(params: {
       inputWasSparse: info.isSparse,
       inputSize: info.size,
       outputSize: outStat.size,
-      targetRevision: "r54p1",
+      targetRevision: "r56p0",
       gpuSpoof,
       overlaidCount: copied.length,
       missingCount: missing.length,

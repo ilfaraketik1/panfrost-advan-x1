@@ -726,43 +726,61 @@ export async function ensureFsConfigEntries(
   fsConfigPath: string,
   overlaidRelpaths: string[],
   log: LogFn,
+  fileModeForRel: (rel: string) => string = () => "0644",
 ): Promise<void> {
   const text = fs.existsSync(fsConfigPath) ? await fsp.readFile(fsConfigPath, "utf-8") : "";
   const lines = text.split(/\r?\n/);
   const existingKeys = new Set<string>();
-  for (const line of lines) {
-    const s = line.trim();
-    if (!s) continue;
-    const first = s.split(" ", 1)[0].replace(/\/+$/, "");
+  const lineByKey = new Map<string, number>();
+  const keptLines = lines.filter((ln) => {
+    const t = ln.trim();
+    return t.length > 0 && !t.startsWith("#");
+  });
+  keptLines.forEach((line, idx) => {
+    const first = line.trim().split(" ", 1)[0].replace(/\/+$/, "");
     existingKeys.add(first);
-  }
+    lineByKey.set(first, idx);
+  });
 
-  const needed: Array<{ key: string; isDir: boolean }> = [];
+  const needed: Array<{ key: string; isDir: boolean; mode: string }> = [];
   for (const rel of overlaidRelpaths) {
     const parts = rel.split("/");
     for (let i = 1; i < parts.length; i++) {
-      needed.push({ key: "vendor/" + parts.slice(0, i).join("/"), isDir: true });
+      needed.push({ key: "vendor/" + parts.slice(0, i).join("/"), isDir: true, mode: "0755" });
     }
-    needed.push({ key: "vendor/" + rel, isDir: false });
+    needed.push({ key: "vendor/" + rel, isDir: false, mode: fileModeForRel(rel) });
   }
 
   const seen = new Set<string>();
   const additions: string[] = [];
+  let updated = 0;
   for (const item of needed) {
     if (seen.has(item.key)) continue;
     seen.add(item.key);
-    if (existingKeys.has(item.key)) continue;
-    additions.push(item.isDir ? `${item.key} 0 2000 0755` : `${item.key} 0 0 0644`);
+    if (existingKeys.has(item.key)) {
+      if (!item.isDir && item.mode !== "0644") {
+        const idx = lineByKey.get(item.key);
+        const desired = `${item.key} 0 2000 ${item.mode}`;
+        if (idx !== undefined && keptLines[idx].trim() !== desired) {
+          keptLines[idx] = desired;
+          updated++;
+        }
+      }
+      continue;
+    }
+    additions.push(
+      item.isDir
+        ? `${item.key} 0 2000 0755`
+        : item.mode === "0755"
+          ? `${item.key} 0 2000 0755`
+          : `${item.key} 0 0 ${item.mode}`,
+    );
   }
 
-  if (additions.length > 0) {
-    const kept = lines.filter((ln) => {
-      const t = ln.trim();
-      return t.length > 0 && !t.startsWith("#");
-    });
-    kept.push(...additions);
-    await fsp.writeFile(fsConfigPath, kept.join("\n") + "\n", "utf-8");
-    log(`  added ${additions.length} fs_config entries for overlay`);
+  if (additions.length > 0 || updated > 0) {
+    keptLines.push(...additions);
+    await fsp.writeFile(fsConfigPath, keptLines.join("\n") + "\n", "utf-8");
+    log(`  fs_config: added ${additions.length}, updated ${updated} executable mode(s)`);
   }
 }
 

@@ -7,10 +7,12 @@ on:
       - "apk/**"
       - "payload/payload_manifest.json"
       - "payload/system.prop"
-      - "payload_r54/advan-x1-manifest-r54p1.txt"
-      - "payload_r54/advan-x1-manifest-r54p1-delta.txt"
+      - "payload_r54/advan-x1-manifest-r56p0.txt"
+      - "payload_r54/advan-x1-manifest-r56p0-delta.txt"
+      - "payload_r54/advan-x1-manifest-r38p1-to-r56p0.txt"
       - "payload_r54/file_contexts.add"
       - "payload_r54/payload-metadata.json"
+      - "payload_r54/sepolicy.rule"
       - "payload_r54/system.prop"
       - ".github/workflows/android-apk.yml"
   pull_request:
@@ -19,10 +21,10 @@ on:
       - ".github/workflows/android-apk.yml"
   workflow_dispatch:
     inputs:
-      r54_payload_tag:
-        description: "Release tag di ilfaraketik1/advan-x1-payload-r54"
+      r56_payload_tag:
+        description: "Release tag di ilfaraketik1/r56p0-payload"
         required: false
-        default: "r54p1-latest"
+        default: "r56p0-latest"
         type: string
 
 permissions:
@@ -69,69 +71,73 @@ jobs:
 
           ls -lh payload/vendor/lib64/egl/ payload/vendor/lib64/hw/
 
-      - name: Download & verify Mali-G57 r54p1 payload
+      - name: Download & verify Mali-G57 r56p0 payload
         env:
-          R54_TAG: ${{ inputs.r54_payload_tag || 'r54p1-latest' }}
+          R56_TAG: ${{ inputs.r56_payload_tag || 'r56p0-latest' }}
         run: |
           set -euo pipefail
-          BASE_URL="https://github.com/ilfaraketik1/advan-x1-payload-r54/releases/download/${R54_TAG}"
+          BASE_URL="https://github.com/ilfaraketik1/r56p0-payload/releases/download/${R56_TAG}"
+          RAW_URL="https://raw.githubusercontent.com/ilfaraketik1/r56p0-payload/main"
           TMP_DIR="$(mktemp -d)"
           trap 'rm -rf "$TMP_DIR"' EXIT
 
-          echo "Downloading Mali-G57 r54p1 payload from ${BASE_URL}..."
-          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip"
-          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip.sha256" "${BASE_URL}/advan-x1-payload-r54p1-packaged.zip.sha256"
-          curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r54p1.txt" "${BASE_URL}/advan-x1-manifest-r54p1.txt"
-          curl -fsSL -o "${TMP_DIR}/file_contexts.add" \
-            "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/file_contexts.add" \
+          echo "Downloading Mali-G57 r56p0 payload from ${BASE_URL}..."
+          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r38-to-r56p0-packaged.zip" "${BASE_URL}/advan-x1-payload-r38-to-r56p0-packaged.zip"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-payload-r38-to-r56p0-packaged.zip.sha256" "${BASE_URL}/advan-x1-payload-r38-to-r56p0-packaged.zip.sha256"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r56p0.txt" "${BASE_URL}/advan-x1-manifest-r56p0.txt"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r56p0-delta.txt" "${BASE_URL}/advan-x1-manifest-r56p0-delta.txt"
+          curl -fsSL -o "${TMP_DIR}/advan-x1-manifest-r38p1-to-r56p0.txt" "${BASE_URL}/advan-x1-manifest-r38p1-to-r56p0.txt"
+          curl -fsSL -o "${TMP_DIR}/file_contexts.add" "${RAW_URL}/payload/file_contexts.add" \
             || curl -fsSL -o "${TMP_DIR}/file_contexts.add" "${BASE_URL}/file_contexts.add"
-          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" \
-            "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/payload-metadata.json" \
+          curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${RAW_URL}/payload/payload-metadata.json" \
             || curl -fsSL -o "${TMP_DIR}/payload-metadata.json" "${BASE_URL}/payload-metadata.json"
 
-          (cd "${TMP_DIR}" && sha256sum -c advan-x1-payload-r54p1-packaged.zip.sha256)
+          (cd "${TMP_DIR}" && sha256sum -c advan-x1-payload-r38-to-r56p0-packaged.zip.sha256)
 
           mkdir -p "${TMP_DIR}/extract"
-          unzip -o "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip" -d "${TMP_DIR}/extract"
+          unzip -o "${TMP_DIR}/advan-x1-payload-r38-to-r56p0-packaged.zip" -d "${TMP_DIR}/extract"
 
           if [ -d "${TMP_DIR}/extract/system/vendor/lib64" ]; then
             SRC_VENDOR="${TMP_DIR}/extract/system/vendor"
           elif [ -d "${TMP_DIR}/extract/vendor/lib64" ]; then
             SRC_VENDOR="${TMP_DIR}/extract/vendor"
           else
-            echo "ERROR: Could not locate vendor/lib64 inside advan-x1-payload-r54p1-packaged.zip" >&2
+            echo "ERROR: Could not locate vendor/lib64 inside advan-x1-payload-r38-to-r56p0-packaged.zip" >&2
             exit 1
           fi
 
           rm -rf payload_r54
           mkdir -p payload_r54/vendor
+          # Copy regular files & directories (skip symlinks because Android assets do not preserve POSIX symlinks;
+          # R54Patcher.kt recreates the 5 symlinks explicitly at patch time).
           cp -r "${SRC_VENDOR}/." payload_r54/vendor/
-          cp "${TMP_DIR}/advan-x1-manifest-r54p1.txt" payload_r54/advan-x1-manifest-r54p1.txt
-          cp "${TMP_DIR}/advan-x1-payload-r54p1-packaged.zip.sha256" payload_r54/SHA256SUMS.txt
+          find payload_r54/vendor -type l -delete
+          cp "${TMP_DIR}/advan-x1-manifest-r56p0.txt" payload_r54/advan-x1-manifest-r56p0.txt
+          cp "${TMP_DIR}/advan-x1-manifest-r56p0-delta.txt" payload_r54/advan-x1-manifest-r56p0-delta.txt
+          cp "${TMP_DIR}/advan-x1-manifest-r38p1-to-r56p0.txt" payload_r54/advan-x1-manifest-r38p1-to-r56p0.txt
+          cp "${TMP_DIR}/advan-x1-payload-r38-to-r56p0-packaged.zip.sha256" payload_r54/SHA256SUMS.txt
           cp "${TMP_DIR}/file_contexts.add" payload_r54/file_contexts.add
           cp "${TMP_DIR}/payload-metadata.json" payload_r54/payload-metadata.json
           if [ -f "${TMP_DIR}/extract/module.prop" ]; then
             cp "${TMP_DIR}/extract/module.prop" payload_r54/module.prop
           fi
+          if [ -f "${TMP_DIR}/extract/sepolicy.rule" ]; then
+            cp "${TMP_DIR}/extract/sepolicy.rule" payload_r54/sepolicy.rule
+          else
+            curl -fsSL -o payload_r54/sepolicy.rule "${RAW_URL}/payload/sepolicy.rule" || true
+          fi
           if [ -f "${TMP_DIR}/extract/system.prop" ]; then
             cp "${TMP_DIR}/extract/system.prop" payload_r54/system.prop
           else
-            curl -fsSL -o payload_r54/system.prop \
-              "https://raw.githubusercontent.com/ilfaraketik1/advan-x1-payload-r54/main/payload/egl-yuv-buckets.prop"
+            curl -fsSL -o payload_r54/system.prop "${RAW_URL}/payload/egl-yuv-buckets.prop"
           fi
 
-          if [ -f "${TMP_DIR}/extract/SHA256SUMS.txt" ]; then
-            cp "${TMP_DIR}/extract/SHA256SUMS.txt" payload_r54/advan-x1-manifest-r54p1-delta.txt
-          else
-            cp "${TMP_DIR}/advan-x1-manifest-r54p1.txt" payload_r54/advan-x1-manifest-r54p1-delta.txt
-          fi
-
-          echo "Verifying all r54p1 delta library checksums..."
+          echo "Verifying all Mali-G57 r56p0 vc31 file checksums..."
           sed -E 's|^([a-fA-F0-9]{64})[[:space:]]+\*?/?vendor/|\1  payload_r54/vendor/|' \
-            payload_r54/advan-x1-manifest-r54p1-delta.txt | sha256sum -c -
+            payload_r54/advan-x1-manifest-r56p0.txt | sha256sum -c -
 
-          COUNT="$(find payload_r54/vendor/lib64 -type f -name '*.so' | wc -l)"
-          echo "Verified r54p1 delta payload libraries: ${COUNT}"
+          FILE_COUNT="$(find payload_r54/vendor -type f | wc -l)"
+          echo "Verified r56p0 vc31 payload files: ${FILE_COUNT}"
 
       - name: Ensure Android arm64 EROFS toolchain binaries
         run: |

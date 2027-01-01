@@ -406,7 +406,7 @@ export default function App() {
           {(
             [
               ["mesa", "Mesa Panfrost"],
-              ["r54", "Mali r54p1"],
+              ["r54", "Mali r56p0"],
               ["refresh", "OC Panel (Hz)"],
               ["logo", "Boot Logo"],
               ["dtb", "DTB Editor"],
@@ -966,14 +966,14 @@ export default function App() {
                   </a>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted">Payload r54p1</span>
+                  <span className="text-muted">Payload r56p0</span>
                   <a
-                    href="https://github.com/ilfaraketik1/advan-x1-payload-r54"
+                    href="https://github.com/ilfaraketik1/r56p0-payload"
                     target="_blank"
                     rel="noreferrer"
                     className="font-mono text-fg hover:underline"
                   >
-                    advan-x1-payload-r54
+                    r56p0-payload
                   </a>
                 </div>
                 <div className="flex items-center justify-between gap-2">

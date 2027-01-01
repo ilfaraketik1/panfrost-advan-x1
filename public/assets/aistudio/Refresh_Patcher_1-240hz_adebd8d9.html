@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Refresh Patcher – Advan X1 (ICNL9922)</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--card:#f3f3f5;--ac:#2f6fed;--bad:#c0392b;--ok:#1e8a4c}
+@media(prefers-color-scheme:dark){:root{--bg:#121214;--fg:#eee;--mut:#999;--card:#1e1e22;--ac:#6c9bff;--bad:#ff6b5e;--ok:#4cd18a}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif;max-width:520px;margin-inline:auto}
+h1{font-size:19px;margin:0 0 4px}p{margin:6px 0;color:var(--mut)}
+.card{background:var(--card);border-radius:12px;padding:12px;margin:12px 0}
+label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0}
+input[type=number]{width:90px;padding:8px;border-radius:8px;border:1px solid var(--mut);background:var(--bg);color:var(--fg);font-size:16px}
+button{width:100%;padding:12px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-size:16px;margin-top:8px}
+button:disabled{opacity:.4}
+#log{white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;margin:0}
+.bad{color:var(--bad)}.ok{color:var(--ok)}
+</style></head><body>
+<h1>Refresh Patcher</h1>
+<p>Ubah mode refresh rate panel ICNL9922 (BOE678) di <b>vendor_boot</b> Advan X1. Semua diproses di HP, tidak ada yang diunggah.</p>
+<div class="card"><input type="file" id="f"><p id="info">Pilih file vendor_boot (.img) dulu.</p></div>
+<div class="card" id="slots" hidden>
+<label>Slot 1 (asli 60 Hz) <span><input type="number" id="h0" min="1" max="240"> Hz</span></label>
+<label>Slot 2 (asli 90 Hz) <span><input type="number" id="h1" min="1" max="240"> Hz</span></label>
+<label>Slot 3 (asli 120 Hz) <span><input type="number" id="h2" min="1" max="240"> Hz</span></label>
+<p>Tiga angka harus berbeda, rentang 1–240 Hz. Slot 1 adalah mode saat boot. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan di semua slot (field ext_params ini hasil tebakan, belum terverifikasi di HP).</p>
+<button id="go">Patch</button><button id="dl" hidden>Simpan hasil</button></div>
+<div class="card"><pre id="log"></pre></div>
+<script>
+//CORE
+const PAGE=4096,BS=8<<20,al=x=>Math.ceil(x/PAGE)*PAGE;
+const u32=(b,o)=>(b[o]|b[o+1]<<8|b[o+2]<<16|b[o+3]<<24)>>>0,u16=(b,o)=>b[o]|b[o+1]<<8;
+const w32=(b,o,v)=>{b[o]=v&255;b[o+1]=v>>>8&255;b[o+2]=v>>>16&255;b[o+3]=v>>>24&255},w16=(b,o,v)=>{b[o]=v&255;b[o+1]=v>>>8&255};
+const MAGIC=[2,0x21,0x4c,0x18],isLz4=(b,o)=>MAGIC.every((m,i)=>b[o+i]===m);
+const MODE=[0x30698,0x30710,0x30788],EXT=[0x3570,0x12408,0x211c0],CMP=[0x1940,0x1950,0x1960];
+const KONAME='panel-fhdp-icnl9922-dsi-vdo-boe678-120hz.ko',KOLEN=237904;
+function lz4Dec(src,s,e,out,o){let i=s;while(i<e){const t=src[i++];let l=t>>4;if(l===15){let b;do{b=src[i++];l+=b}while(b===255)}
+out.set(src.subarray(i,i+l),o);i+=l;o+=l;if(i>=e)break;const off=src[i]|src[i+1]<<8;i+=2;let m=t&15;
+if(m===15){let b;do{b=src[i++];m+=b}while(b===255)}m+=4;let p=o-off;for(let k=0;k<m;k++)out[o++]=out[p++]}return o}
+function lz4Enc(src){const n=src.length,out=new Uint8Array(n+(n/255|0)+64);let op=0,anchor=0,i=0;const ht=new Int32Array(1<<16).fill(-1);
+const emit=(ls,le,off,ml)=>{const ll=le-ls;let tk=Math.min(ll,15)<<4;if(ml)tk|=Math.min(ml-4,15);out[op++]=tk;
+if(ll>=15){let r=ll-15;while(r>=255){out[op++]=255;r-=255}out[op++]=r}out.set(src.subarray(ls,le),op);op+=ll;
+if(ml){out[op++]=off&255;out[op++]=off>>8;if(ml-4>=15){let r=ml-19;while(r>=255){out[op++]=255;r-=255}out[op++]=r}}};
+while(i<n-12){const v=src[i]|src[i+1]<<8|src[i+2]<<16|src[i+3]<<24,h=Math.imul(v,2654435761)>>>16,r=ht[h];ht[h]=i;
+if(r>=0&&i-r<=65535&&(src[r]|src[r+1]<<8|src[r+2]<<16|src[r+3]<<24)===v){let m=4;const mx=n-5-i;while(m<mx&&src[r+m]===src[i+m])m++;
+emit(anchor,i,i-r,m);i+=m;anchor=i}else i++}emit(anchor,n,0,0);return out.slice(0,op)}
+const STOCK_CLOCK=[336920,337053,336122],STOCK_RATE=852,eb=s=>EXT[s]-0x68;
+function readSlot(ko,s){const m=MODE[s],clock=u32(ko,m),hd=u16(ko,m+4),ht=u16(ko,m+10),vd=u16(ko,m+14),vss=u16(ko,m+16),vse=u16(ko,m+18),vt=u16(ko,m+20);
+if(hd!==1080||ht!==1108||vd!==2460)throw'Modul panel tidak dikenal (timing mode tidak cocok)';
+const w=u32(ko,CMP[s]);if((w&~(0xfff<<10))>>>0!==0x7100001f)throw'Modul panel tidak dikenal (kode pembanding beda)';
+const hz=Math.round(clock*1000/(ht*vt));if(hz!==((w>>>10)&0xfff))throw'Slot '+(s+1)+' tidak konsisten';
+const q=eb(s),pll=u32(ko,q+4),dr=u32(ko,q+8),dyn=u32(ko,q+92);
+if(u32(ko,EXT[s])!==vss-vd||dr!==dyn||Math.abs(pll*2-dr)>1)throw'Slot '+(s+1)+': ext_params tidak cocok';return{hz,clock,ht,vd,vss,vse,vt}}
+function setSlot(ko,s,hz,f,c){const vbp=c.vt-c.vse,vsa=c.vse-c.vss,q=eb(s),vmin=c.vd+vsa+vbp+32;
+let clock=Math.round(STOCK_CLOCK[s]*f),vt=Math.round(clock*1000/(c.ht*hz));
+if(vt<vmin){vt=vmin;clock=Math.round(c.ht*vt*hz/1000)}
+if(vt>65535){vt=65535;clock=Math.round(c.ht*vt*hz/1000)}
+const dr=Math.round(STOCK_RATE*f),vse=vt-vbp,vss=vse-vsa,vfp=vss-c.vd;
+if(vt>65535)throw'Slot '+(s+1)+': '+hz+' Hz terlalu rendah untuk data rate ini (vtotal '+vt+' > 65535)';
+w32(ko,MODE[s],clock);w16(ko,MODE[s]+16,vss);w16(ko,MODE[s]+18,vse);w16(ko,MODE[s]+20,vt);w32(ko,EXT[s],vfp);
+w32(ko,q+4,Math.round(dr/2));w32(ko,q+8,dr);w32(ko,q+92,dr);w32(ko,CMP[s],(0x7100001f|hz<<10)>>>0);return{hz,vfp,clock,dr}}
+function analyze(buf){const img=new Uint8Array(buf);if(String.fromCharCode(...img.subarray(0,8))!=='VNDRBOOT')throw'Bukan image vendor_boot';
+const ver=u32(img,8);if(ver!==4)throw'Hanya header v4 yang didukung (ini v'+ver+')';
+const rsz=u32(img,24),dtbsz=u32(img,2100),tsz=u32(img,2112),en=u32(img,2116),es=u32(img,2120),bsz=u32(img,2124);
+const tOff=PAGE+al(rsz)+al(dtbsz),ents=[];for(let i=0;i<en;i++){const o=tOff+i*es;ents.push({size:u32(img,o),off:u32(img,o+4)})}
+for(let ei=0;ei<en;ei++){const e=ents[ei],fo=PAGE+e.off;if(!isLz4(img,fo))continue;
+const blocks=[];let p=fo+4;while(p+4<=fo+e.size){const sz=u32(img,p);blocks.push([p+4,sz]);p+=4+sz}
+const big=new Uint8Array(blocks.length*BS),lens=[];blocks.forEach(([s,sz],i)=>{lens.push(lz4Dec(img,s,s+sz,big,i*BS)-i*BS)});
+let pos=0,koOff=-1;const dec=new TextDecoder();
+while(pos+110<big.length&&dec.decode(big.subarray(pos,pos+6))==='070701'){const h=k=>parseInt(dec.decode(big.subarray(pos+6+8*k,pos+14+8*k)),16),fsz=h(6),nsz=h(11);
+const name=dec.decode(big.subarray(pos+110,pos+109+nsz)),p2=(pos+110+nsz+3)&~3;if(name.endsWith(KONAME)){koOff=p2;if(fsz!==KOLEN)throw'Ukuran modul beda dari yang dikenal';break}
+if(name==='TRAILER!!!')break;pos=(p2+fsz+3)&~3}
+if(koOff<0)continue;const ko=big.slice(koOff,koOff+KOLEN);return{img,rsz,dtbsz,tsz,en,es,bsz,tOff,ents,ei,blocks,big,lens,koOff,ko,cur:[0,1,2].map(s=>readSlot(ko,s).hz)}}
+throw'Modul panel tidak ditemukan di image ini'}
+function patch(ctx,hz,log){const{img,big,lens,blocks,ents,ei}=ctx;const ko=ctx.ko.slice(),cs=[0,1,2].map(x=>readSlot(ko,x));let f=1;hz.forEach((h,x)=>{const c=cs[x],need=c.ht*(c.vd+c.vt-c.vse+c.vse-c.vss+32)*h/(STOCK_CLOCK[x]*1000);if(need>1.0005&&need>f)f=need});const info=hz.map((h,x)=>setSlot(ko,x,h,f,cs[x]));
+const d=[];for(let i=0;i<KOLEN;i++)if(ko[i]!==ctx.ko[i])d.push(i);if(!d.length)throw'Tidak ada yang berubah';
+big.set(ko,ctx.koOff);const t0=Math.floor((ctx.koOff+d[0])/BS),t1=Math.floor((ctx.koOff+d[d.length-1])/BS),parts=[];
+blocks.forEach(([s,sz],i)=>{if(i>=t0&&i<=t1){const raw=big.subarray(i*BS,i*BS+lens[i]),c=lz4Enc(raw),chk=new Uint8Array(BS);
+if(lz4Dec(c,0,c.length,chk,0)!==raw.length||chk.subarray(0,raw.length).some((v,k)=>v!==raw[k]))throw'Verifikasi kompresi gagal';
+log('Blok '+i+': '+sz+' → '+c.length+' byte');parts.push(c)}else parts.push(img.subarray(s,s+sz))});
+const frag=new Uint8Array(4+parts.reduce((a,b)=>a+4+b.length,0));frag.set(MAGIC,0);let o=4;parts.forEach(b=>{w32(frag,o,b.length);frag.set(b,o+4);o+=4+b.length});
+const delta=frag.length-ents[ei].size,newR=ctx.rsz+delta,pf=PAGE+ents[ei].off,out=new Uint8Array(img.length);
+out.set(img.subarray(0,PAGE));w32(out,24,newR);out.set(img.subarray(PAGE,pf),PAGE);out.set(frag,pf);
+const after=ents[ei].off+ents[ei].size;out.set(img.subarray(PAGE+after,PAGE+ctx.rsz),PAGE+after+delta);
+const dtbO=PAGE+al(ctx.rsz),nDtb=PAGE+al(newR);out.set(img.subarray(dtbO,dtbO+ctx.dtbsz),nDtb);
+const oT=ctx.tOff,nT=nDtb+al(ctx.dtbsz);const tab=img.slice(oT,oT+ctx.tsz);
+for(let i=0;i<ctx.en;i++){const q=i*ctx.es;if(i===ei)w32(tab,q,frag.length);else if(ents[i].off>=after)w32(tab,q+4,ents[i].off+delta)}
+out.set(tab,nT);if(ctx.bsz){const oB=oT+al(ctx.tsz);out.set(img.subarray(oB,oB+ctx.bsz),nT+al(ctx.tsz))}
+const foot=String.fromCharCode(...img.subarray(img.length-64,img.length-60))==='AVBf';
+if(foot)out.set(img.subarray(img.length-PAGE),img.length-PAGE);
+const end=nT+al(ctx.tsz)+(ctx.bsz?al(ctx.bsz):0);if(end>img.length-(foot?PAGE:0))throw'Image hasil tidak muat di ukuran partisi';
+log('Ukuran image tetap '+out.length+' byte (footer AVB '+(foot?'dipertahankan':'tidak ada')+')');return{out,info,f,hz}}
+//ENDCORE
+const $=i=>document.getElementById(i);let ctx=null,res=null;const L=(t,c)=>{$('log').innerHTML+=(c?'<span class="'+c+'">'+t+'</span>':t)+'\n'};
+$('f').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('log').textContent='';$('slots').hidden=true;$('dl').hidden=true;ctx=null;$('info').textContent='Membaca…';
+await new Promise(r=>setTimeout(r,30));try{ctx=analyze(await f.arrayBuffer());$('info').textContent=f.name+' ('+(f.size>>20)+' MB)';
+ctx.cur.forEach((h,i)=>$('h'+i).value=h);$('slots').hidden=false;L('Mode terdeteksi: '+ctx.cur.join(' / ')+' Hz','ok')}catch(x){$('info').textContent='Gagal';L(String(x.message||x),'bad')}};
+$('go').onclick=async()=>{$('log').textContent='';$('dl').hidden=true;const hz=[0,1,2].map(i=>+$('h'+i).value);
+try{if(new Set(hz).size!==3)throw'Tiga angka Hz harus berbeda';if(hz.some(h=>!(h>=1&&h<=240)))throw'Hz harus 1–240';
+await new Promise(r=>setTimeout(r,30));res=patch(ctx,hz,L);L('Selesai. Mode baru: '+hz.join(' / ')+' Hz','ok');
+res.info.forEach((v,i)=>L('Slot '+(i+1)+': '+v.hz+' Hz | VFP '+v.vfp+' | clock mode '+v.clock+' kHz'+(v.vfp>4095?' (VFP >4095, risiko)':'')));L('Data rate DSI: '+res.info[0].dr+' Mbps (PLL '+Math.round(res.info[0].dr/2)+')'+(res.f>1?' → dinaikkan di semua slot':' (bawaan)'));$('dl').hidden=false}catch(x){L(String(x.message||x),'bad')}};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([res.out],{type:'application/octet-stream'}));a.download='vendor_boot_'+res.hz.join('-')+'hz.img';document.body.appendChild(a);a.click();a.remove()};
+</script></body></html>

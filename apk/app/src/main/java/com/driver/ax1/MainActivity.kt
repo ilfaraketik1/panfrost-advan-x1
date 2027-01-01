@@ -147,9 +147,9 @@ private val OC_PRESETS_5 = listOf(
 
 private val EROFS_COMPRESSORS = listOf("none", "lz4", "lz4hc", "lzma", "deflate", "zstd")
 private const val DEFAULT_MESA_OUTPUT = "vendor_advan_x1_mesa.img"
-private const val DEFAULT_R54_OUTPUT = "vendor_advan_x1_r54p1.img"
+private const val DEFAULT_R54_OUTPUT = "vendor_advan_x1_r56p0.img"
 private const val MESA_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/mesa-advan-x1"
-private const val R54_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/advan-x1-payload-r54"
+private const val R54_PAYLOAD_REPO_URL = "https://github.com/ilfaraketik1/r56p0-payload"
 private const val PATCHER_REPO_URL = "https://github.com/ilfaraketik1/panfrost-advan-x1"
 private const val THE_LOGO_REPO_URL = "https://github.com/Anomali1304/The_Logo"
 private const val DTB_EDITOR_REPO_URL = "https://github.com/Anomali1304/DTB_Editor"
@@ -219,12 +219,11 @@ private fun PatcherScreen(
     // Mesa options
     var loaderMode by remember { mutableStateOf(Patcher.LoaderMode.SIDE_BY_SIDE) }
 
-    // R54 options
+    // R56p0 options
     var applyEglYuvProps by remember { mutableStateOf(true) }
     var applySelinuxRules by remember { mutableStateOf(true) }
     var verifyChecksums by remember { mutableStateOf(true) }
     var enforceStockMaliProps by remember { mutableStateOf(false) }
-    var r54GpuSpoof by remember { mutableStateOf(R54Patcher.GpuSpoof.DEFAULT) }
 
     // OC Panel (vendor_boot) state
     var ocInputUri by remember { mutableStateOf<Uri?>(null) }
@@ -505,7 +504,7 @@ private fun PatcherScreen(
                         onClick = { activePage = DriverPage.MESA },
                     )
                     TabButton(
-                        label = "Mali r54p1",
+                        label = "Mali r56p0",
                         selected = activePage == DriverPage.R54,
                         enabled = !busy,
                         onClick = { activePage = DriverPage.R54 },
@@ -1083,25 +1082,25 @@ private fun PatcherScreen(
                         )
                     } else {
                         Text(
-                            text = "Opsi patch r54p1",
+                            text = "Opsi patch r56p0 vc31",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         OptionCheckbox(
-                            label = "Tambahkan 12 YUV bucket EGL ke vendor/build.prop",
+                            label = "Tambahkan platform, 12 YUV bucket & GPU profiler (34 prop)",
                             checked = applyEglYuvProps,
                             enabled = !busy,
                             onCheckedChange = { applyEglYuvProps = it },
                         )
                         OptionCheckbox(
-                            label = "Tambahkan 6 aturan SELinux file_contexts.add",
+                            label = "Tambahkan aturan SELinux file_contexts.add & label exact-path",
                             checked = applySelinuxRules,
                             enabled = !busy,
                             onCheckedChange = { applySelinuxRules = it },
                         )
                         OptionCheckbox(
-                            label = "Verifikasi SHA-256 seluruh 6 library delta",
+                            label = "Verifikasi SHA-256 seluruh 26 file payload",
                             checked = verifyChecksums,
                             enabled = !busy,
                             onCheckedChange = { verifyChecksums = it },
@@ -1114,30 +1113,13 @@ private fun PatcherScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Text(
-                            text = "Spoof GPU (libGLES_mali.so r54p1)",
+                            text = "Info Spoof GPU (libGLES_mali.so r56p0)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            R54Patcher.GpuSpoof.entries.forEach { spoof ->
-                                FilterChip(
-                                    selected = r54GpuSpoof == spoof,
-                                    enabled = !busy,
-                                    onClick = { r54GpuSpoof = spoof },
-                                    label = { Text(spoof.label, style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                                    ),
-                                )
-                            }
-                        }
                         Text(
-                            text = r54GpuSpoof.desc,
+                            text = "Memakai nama bawaan Mali-G57 MC2 (Default). Offset spoof biner khusus r54p1 tidak aktif pada r56p0-19eac0 agar driver tidak corrupt.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1412,7 +1394,7 @@ private fun PatcherScreen(
                                         applyEglYuvProps = applyEglYuvProps,
                                         verifyChecksums = verifyChecksums,
                                         enforceStockMaliProps = enforceStockMaliProps,
-                                        gpuSpoof = r54GpuSpoof,
+                                        gpuSpoof = R54Patcher.GpuSpoof.DEFAULT,
                                         ext4Mode = ext4Mode,
                                     )
                                     R54Patcher(context).run(inUri, targetOutput, opts) { line ->
@@ -1822,8 +1804,8 @@ private fun SettingsDialog(
                             onClick = { uriHandler.openUri(MESA_PAYLOAD_REPO_URL) },
                         )
                         SettingsLinkRow(
-                            label = "Payload r54p1",
-                            linkText = "advan-x1-payload-r54",
+                            label = "Payload r56p0",
+                            linkText = "r56p0-payload",
                             onClick = { uriHandler.openUri(R54_PAYLOAD_REPO_URL) },
                         )
                         SettingsLinkRow(
