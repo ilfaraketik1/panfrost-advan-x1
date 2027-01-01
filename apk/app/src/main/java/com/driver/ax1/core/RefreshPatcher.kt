@@ -6,15 +6,20 @@ import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin port of the Advan X1 ICNL9922 (BOE678) vendor_boot v4 refresh-rate patcher.
- * Supports 3-slot, 4-slot (extra low-Hz Slot 0), and 5-slot (Slot 0 + Slot 4) switching,
+ * Supports both Kernel 5.10 (237904 byte) and Kernel 6.18 (230032 byte) panel modules,
+ * 3-slot, 4-slot (extra low-Hz Slot 0), and 5-slot (Slot 0 + Slot 4) switching,
  * LZ4 legacy block recompression with round-trip verification, bootconfig preservation,
  * and AVB footer + vbmeta offset relocation.
  */
 object RefreshPatcher {
     const val KO_NAME = "panel-fhdp-icnl9922-dsi-vdo-boe678-120hz.ko"
     const val KO_LEN = 237904
+    const val KO_LEN_510 = 237904
+    const val KO_LEN_618 = 230032
     const val MIN_REFRESH_HZ = 5
     const val MAX_REFRESH_HZ = 165
+    const val MIN_REFRESH_HZ_K618 = 1
+    const val MAX_REFRESH_HZ_K618 = 240
 
     private const val PAGE = 4096
     private const val BLOCK_SIZE = 8 shl 20
@@ -30,15 +35,32 @@ object RefreshPatcher {
     private val V5_30_OFFSETS = intArrayOf(12768, 12776, 12784)
     private val V5_144_OFFSETS = intArrayOf(12812, 12820, 12828)
 
-    private val VT4_SKIP_OFFSETS: Set<Int> = VT4_OFFSETS
-        .flatMap { o -> listOf(o, o + 1, o + 2, o + 3) }
-        .toSet()
-
-    private val V5_SKIP_OFFSETS: Set<Int> = (V5_30_OFFSETS.toList() + V5_144_OFFSETS.toList())
-        .flatMap { o -> listOf(o, o + 1, o + 2, o + 3) }
-        .toSet()
-
     private class DiffChunk(val offset: Int, val threeHex: String, val targetHex: String)
+
+    class PanelProfile internal constructor(
+        val kernelLabel: String,
+        val isKernel618: Boolean,
+        val koLen: Int,
+        internal val modeOffsets: IntArray,
+        internal val extOffsets: IntArray,
+        internal val cmpOffsets: IntArray,
+        internal val diff4: List<DiffChunk>,
+        internal val vt4Offsets: IntArray,
+        internal val diff5: List<DiffChunk>,
+        internal val v5_30Offsets: IntArray,
+        internal val v5_144Offsets: IntArray,
+        val minHz: Int,
+        val maxHz: Int,
+    ) {
+        internal val vt4SkipOffsets: Set<Int> by lazy {
+            vt4Offsets.flatMap { o -> listOf(o, o + 1, o + 2, o + 3) }.toSet()
+        }
+        internal val v5SkipOffsets: Set<Int> by lazy {
+            (v5_30Offsets.toList() + v5_144Offsets.toList())
+                .flatMap { o -> listOf(o, o + 1, o + 2, o + 3) }
+                .toSet()
+        }
+    }
 
     // Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 4-slot modes.
     private val ADV_SLOT4_DIFF: List<DiffChunk> = listOf(
@@ -227,6 +249,159 @@ object RefreshPatcher {
         DiffChunk(223348, "f3", "00"),
     )
 
+    private val VT4_OFFSETS_618 = intArrayOf(192284, 192292, 192300)
+    private val V5_30_OFFSETS_618 = intArrayOf(192268, 192276, 192284)
+    private val V5_144_OFFSETS_618 = intArrayOf(192304, 192312, 192320)
+
+    // Kernel 6.18 Advan X1 ICNL9922 panel module (230032 byte) 3-slot <-> 4-slot diff.
+    private val ADV_SLOT4_DIFF_618: List<DiffChunk> = listOf(
+        DiffChunk(192208, "200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9", "f30301aa01000090210000912c0000940809805288fa00390100009021000091270000940808805288fa00390100009021000091220000940808805288fa003901000090210000911d00009488ee84528822007908ef84528826007908f38452882a00790808805288fa0039a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"),
+        DiffChunk(192388, "680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f900000094e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17", "60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa00000094e00313aae10314aa00000094a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"),
+        DiffChunk(192900, "01030054", "1f2003d5"),
+        DiffChunk(217040, "b8", "b4"),
+        DiffChunk(217064, "bc", "b8"),
+        DiffChunk(217088, "c0", "c8"),
+        DiffChunk(217096, "1b010000b90000000000", "13010000730000003806"),
+        DiffChunk(217120, "1b010000ba0000000000", "15010000730000003806"),
+        DiffChunk(217136, "e0", "dc"),
+        DiffChunk(217144, "1b010000bb0000000000", "1301000073000000b006"),
+        DiffChunk(217160, "e8", "e0"),
+        DiffChunk(217168, "13", "15"),
+        DiffChunk(217176, "38", "b0"),
+        DiffChunk(217184, "ec", "f0"),
+        DiffChunk(217192, "15", "13"),
+        DiffChunk(217200, "3806", "c005"),
+        DiffChunk(217208, "f0", "f4"),
+        DiffChunk(217216, "1b010000b90000000000", "1501000073000000c005"),
+        DiffChunk(217232, "fc1a", "741b"),
+        DiffChunk(217244, "ba", "b9"),
+        DiffChunk(217256, "10", "80"),
+        DiffChunk(217268, "bb", "ba"),
+        DiffChunk(217280, "18", "8c"),
+        DiffChunk(217288, "1301000073000000b006", "1b010000bb0000000000"),
+        DiffChunk(217304, "1c", "b8"),
+        DiffChunk(217312, "1501000073000000b006", "00000000000000000000"),
+        DiffChunk(217328, "20", "b8"),
+        DiffChunk(217336, "1b010000b9", "0000000000"),
+        DiffChunk(217352, "2c", "b8"),
+        DiffChunk(217360, "1b010000ba", "0000000000"),
+        DiffChunk(217376, "3c", "b8"),
+        DiffChunk(217384, "1b010000bb", "0000000000"),
+        DiffChunk(217400, "68", "b8"),
+        DiffChunk(217408, "1301000073000000c005", "00000000000000000000"),
+        DiffChunk(217424, "6c", "b8"),
+        DiffChunk(217432, "1501000073000000c005", "00000000000000000000"),
+        DiffChunk(217448, "78", "b8"),
+        DiffChunk(217456, "13010000730000003806", "00000000000000000000"),
+        DiffChunk(217472, "7c", "b8"),
+        DiffChunk(217480, "15010000730000003806", "00000000000000000000"),
+        DiffChunk(217496, "88", "b8"),
+        DiffChunk(217504, "1301000073000000b006", "00000000000000000000"),
+        DiffChunk(217520, "8c", "b8"),
+        DiffChunk(217528, "1501000073000000b006", "00000000000000000000"),
+        DiffChunk(217544, "94", "b8"),
+        DiffChunk(217552, "1b010000bc", "0000000000"),
+        DiffChunk(217568, "9c", "b8"),
+        DiffChunk(217576, "1301000073000000dd08", "00000000000000000000"),
+        DiffChunk(217592, "a0", "b8"),
+        DiffChunk(217600, "1501000073000000dd08", "00000000000000000000"),
+        DiffChunk(217616, "b0", "b8"),
+        DiffChunk(217624, "1b010000aa", "0000000000"),
+    )
+
+    // Kernel 6.18 Advan X1 ICNL9922 panel module (230032 byte) 3-slot <-> 5-slot diff.
+    private val ADV_SLOT5_DIFF_618: List<DiffChunk> = listOf(
+        DiffChunk(192208, "200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9", "f30301aa01000090210000912c0000940809805288fa003901000090210000912700009401000090210000912400009401000090210000912100009488ee84528822007908ef84528826007908f38452882a007901000090210000911800009488378152882200790838815288260079083c8152882a0079a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"),
+        DiffChunk(192388, "680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f9", "60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa000000940808805288fa0039e00313aae10314aa"),
+        DiffChunk(192440, "e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17", "a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"),
+        DiffChunk(192884, "00", "0a"),
+        DiffChunk(192900, "01030054", "1f2003d5"),
+        DiffChunk(217040, "b8", "b4"),
+        DiffChunk(217064, "bc", "b8"),
+        DiffChunk(217088, "c0", "c8"),
+        DiffChunk(217096, "1b010000b90000000000", "13010000730000003806"),
+        DiffChunk(217120, "1b010000ba0000000000", "15010000730000003806"),
+        DiffChunk(217136, "e0", "d4"),
+        DiffChunk(217144, "1b010000bb0000000000", "1301000073000000b006"),
+        DiffChunk(217160, "e8", "d8"),
+        DiffChunk(217168, "13", "15"),
+        DiffChunk(217176, "38", "b0"),
+        DiffChunk(217184, "ec", "e0"),
+        DiffChunk(217192, "15", "13"),
+        DiffChunk(217200, "3806", "c005"),
+        DiffChunk(217208, "f0", "e4"),
+        DiffChunk(217216, "1b010000b90000000000", "1501000073000000c005"),
+        DiffChunk(217232, "fc1a", "041b"),
+        DiffChunk(217240, "1b010000ba0000000000", "1301000073000000b006"),
+        DiffChunk(217256, "10", "08"),
+        DiffChunk(217264, "1b010000bb0000000000", "1501000073000000b006"),
+        DiffChunk(217280, "18", "74"),
+        DiffChunk(217288, "1301000073000000b006", "1b010000b90000000000"),
+        DiffChunk(217304, "1c", "80"),
+        DiffChunk(217312, "1501000073000000b006", "1b010000ba0000000000"),
+        DiffChunk(217328, "20", "94"),
+        DiffChunk(217340, "b9", "bb"),
+        DiffChunk(217352, "2c", "b8"),
+        DiffChunk(217360, "1b010000ba", "0000000000"),
+        DiffChunk(217376, "3c", "b8"),
+        DiffChunk(217384, "1b010000bb", "0000000000"),
+        DiffChunk(217400, "68", "b8"),
+        DiffChunk(217408, "1301000073000000c005", "00000000000000000000"),
+        DiffChunk(217424, "6c", "b8"),
+        DiffChunk(217432, "1501000073000000c005", "00000000000000000000"),
+        DiffChunk(217448, "78", "b8"),
+        DiffChunk(217456, "13010000730000003806", "00000000000000000000"),
+        DiffChunk(217472, "7c", "b8"),
+        DiffChunk(217480, "15010000730000003806", "00000000000000000000"),
+        DiffChunk(217496, "88", "b8"),
+        DiffChunk(217504, "1301000073000000b006", "00000000000000000000"),
+        DiffChunk(217520, "8c", "b8"),
+        DiffChunk(217528, "1501000073000000b006", "00000000000000000000"),
+        DiffChunk(217544, "94", "b8"),
+        DiffChunk(217552, "1b010000bc", "0000000000"),
+        DiffChunk(217568, "9c", "b8"),
+        DiffChunk(217576, "1301000073000000dd08", "00000000000000000000"),
+        DiffChunk(217592, "a0", "b8"),
+        DiffChunk(217600, "1501000073000000dd08", "00000000000000000000"),
+        DiffChunk(217616, "b0", "b8"),
+        DiffChunk(217624, "1b010000aa", "0000000000"),
+    )
+
+    private val KERNEL_510_PROFILE = PanelProfile(
+        kernelLabel = "5.10",
+        isKernel618 = false,
+        koLen = KO_LEN_510,
+        modeOffsets = MODE_OFFSETS,
+        extOffsets = EXT_OFFSETS,
+        cmpOffsets = CMP_OFFSETS,
+        diff4 = ADV_SLOT4_DIFF,
+        vt4Offsets = VT4_OFFSETS,
+        diff5 = ADV_SLOT5_DIFF,
+        v5_30Offsets = V5_30_OFFSETS,
+        v5_144Offsets = V5_144_OFFSETS,
+        minHz = MIN_REFRESH_HZ,
+        maxHz = MAX_REFRESH_HZ,
+    )
+
+    private val KERNEL_618_PROFILE = PanelProfile(
+        kernelLabel = "6.18",
+        isKernel618 = true,
+        koLen = KO_LEN_618,
+        modeOffsets = intArrayOf(0x2d0d0, 0x2d148, 0x2d1c0),
+        extOffsets = intArrayOf(0x250, 0xf008, 0x1ddc0),
+        cmpOffsets = intArrayOf(0x2f180, 0x2f178, 0x2f170),
+        diff4 = ADV_SLOT4_DIFF_618,
+        vt4Offsets = VT4_OFFSETS_618,
+        diff5 = ADV_SLOT5_DIFF_618,
+        v5_30Offsets = V5_30_OFFSETS_618,
+        v5_144Offsets = V5_144_OFFSETS_618,
+        minHz = MIN_REFRESH_HZ_K618,
+        maxHz = MAX_REFRESH_HZ_K618,
+    )
+
+    fun minHzFor(ctx: VendorBootContext?): Int = ctx?.profile?.minHz ?: MIN_REFRESH_HZ
+    fun maxHzFor(ctx: VendorBootContext?): Int = ctx?.profile?.maxHz ?: MAX_REFRESH_HZ
+
     data class SlotTiming(
         val hz: Int,
         val clock: Long,
@@ -270,6 +445,10 @@ object RefreshPatcher {
         val curFourHz: Int,
         val curFiveHz: Int,
         val hasAvbFooter: Boolean,
+        val profile: PanelProfile,
+        val kernelLabel: String,
+        val isKernel618: Boolean,
+        val koLen: Int,
     ) {
         fun orderedCurrentHz(): List<Int> = when (slotMode) {
             5 -> listOf(curFourHz, cur[0], cur[1], cur[2], curFiveHz)
@@ -287,6 +466,8 @@ object RefreshPatcher {
         val bootHz: Int,
         val bootSlotLabel: String,
         val hasAvbFooter: Boolean,
+        val kernelLabel: String,
+        val isKernel618: Boolean,
     )
 
     private fun alignPage(x: Int): Int = ((x + PAGE - 1) / PAGE) * PAGE
@@ -333,7 +514,7 @@ object RefreshPatcher {
         return out
     }
 
-    private fun extBase(slot: Int): Int = EXT_OFFSETS[slot] - 0x68
+    private fun extBase(profile: PanelProfile, slot: Int): Int = profile.extOffsets[slot] - 0x68
 
     private fun isLz4Legacy(b: ByteArray, o: Int): Boolean {
         if (o + 4 > b.size) return false
@@ -436,79 +617,81 @@ object RefreshPatcher {
         return out.copyOf(op)
     }
 
-    private fun isFiveSlotModule(ko: ByteArray): Boolean {
-        for (chunk in ADV_SLOT5_DIFF) {
+    private fun isFiveSlotModule(ko: ByteArray, profile: PanelProfile): Boolean {
+        for (chunk in profile.diff5) {
             val bytes = hexToBytes(chunk.targetHex)
             for (k in bytes.indices) {
                 val pos = chunk.offset + k
-                if (pos in V5_SKIP_OFFSETS) continue
+                if (pos in profile.v5SkipOffsets) continue
                 if (ko[pos] != bytes[k]) return false
             }
         }
         return true
     }
 
-    private fun fromFiveSlot(ko: ByteArray) {
-        if (isFiveSlotModule(ko)) {
-            for (chunk in ADV_SLOT5_DIFF) {
+    private fun fromFiveSlot(ko: ByteArray, profile: PanelProfile) {
+        if (isFiveSlotModule(ko, profile)) {
+            for (chunk in profile.diff5) {
                 val bytes = hexToBytes(chunk.threeHex)
                 System.arraycopy(bytes, 0, ko, chunk.offset, bytes.size)
             }
         }
     }
 
-    private fun isFourSlotModule(ko: ByteArray): Boolean {
-        if (isFiveSlotModule(ko)) return false
+    private fun isFourSlotModule(ko: ByteArray, profile: PanelProfile): Boolean {
+        if (isFiveSlotModule(ko, profile)) return false
         var matchesThree = true
         var matchesFour = true
-        for (chunk in ADV_SLOT4_DIFF) {
+        for (chunk in profile.diff4) {
             val threeBytes = hexToBytes(chunk.threeHex)
             val fourBytes = hexToBytes(chunk.targetHex)
             for (k in threeBytes.indices) {
                 val pos = chunk.offset + k
-                if (pos in VT4_SKIP_OFFSETS) continue
+                if (pos in profile.vt4SkipOffsets) continue
                 if (ko[pos] != threeBytes[k]) matchesThree = false
                 if (ko[pos] != fourBytes[k]) matchesFour = false
             }
         }
         if (matchesFour) return true
         if (matchesThree) return false
-        throw IllegalStateException("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).")
+        throw IllegalStateException(
+            "Modul panel kernel ${profile.kernelLabel} tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).",
+        )
     }
 
-    private fun toFourSlot(ko: ByteArray) {
-        fromFiveSlot(ko)
-        if (!isFourSlotModule(ko)) {
-            for (chunk in ADV_SLOT4_DIFF) {
+    private fun toFourSlot(ko: ByteArray, profile: PanelProfile) {
+        fromFiveSlot(ko, profile)
+        if (!isFourSlotModule(ko, profile)) {
+            for (chunk in profile.diff4) {
                 val bytes = hexToBytes(chunk.targetHex)
                 System.arraycopy(bytes, 0, ko, chunk.offset, bytes.size)
             }
         }
     }
 
-    private fun toThreeSlot(ko: ByteArray) {
-        fromFiveSlot(ko)
-        if (isFourSlotModule(ko)) {
-            for (chunk in ADV_SLOT4_DIFF) {
+    private fun toThreeSlot(ko: ByteArray, profile: PanelProfile) {
+        fromFiveSlot(ko, profile)
+        if (isFourSlotModule(ko, profile)) {
+            for (chunk in profile.diff4) {
                 val bytes = hexToBytes(chunk.threeHex)
                 System.arraycopy(bytes, 0, ko, chunk.offset, bytes.size)
             }
         }
     }
 
-    private fun readFourthSlotHz(ko: ByteArray): Int {
-        if (!isFourSlotModule(ko)) return 30
-        val vt = ((readU32(ko, VT4_OFFSETS[2]) ushr 5) and 0xffffL).toInt()
-        return ((readU32(ko, MODE_OFFSETS[0]).toDouble() * 1000.0) / (1108.0 * vt)).roundToInt()
+    private fun readFourthSlotHz(ko: ByteArray, profile: PanelProfile): Int {
+        if (!isFourSlotModule(ko, profile)) return 30
+        val vt = ((readU32(ko, profile.vt4Offsets[2]) ushr 5) and 0xffffL).toInt()
+        return ((readU32(ko, profile.modeOffsets[0]).toDouble() * 1000.0) / (1108.0 * vt)).roundToInt()
     }
 
-    private fun readFifthSlotHz(ko: ByteArray, offsets: IntArray, refSlot: Int): Int {
+    private fun readFifthSlotHz(ko: ByteArray, offsets: IntArray, refSlot: Int, profile: PanelProfile): Int {
         val vt = ((readU32(ko, offsets[2]) ushr 5) and 0xffffL).toInt()
-        return ((readU32(ko, MODE_OFFSETS[refSlot]).toDouble() * 1000.0) / (1108.0 * vt)).roundToInt()
+        return ((readU32(ko, profile.modeOffsets[refSlot]).toDouble() * 1000.0) / (1108.0 * vt)).roundToInt()
     }
 
-    private fun readSlot(ko: ByteArray, s: Int): SlotTiming {
-        val m = MODE_OFFSETS[s]
+    private fun readSlot(ko: ByteArray, s: Int, profile: PanelProfile): SlotTiming {
+        val m = profile.modeOffsets[s]
         val clock = readU32(ko, m)
         val hd = readU16(ko, m + 4)
         val ht = readU16(ko, m + 10)
@@ -519,7 +702,7 @@ object RefreshPatcher {
         if (hd != 1080 || ht != 1108 || vd != 2460) {
             throw IllegalStateException("Modul panel tidak dikenal (timing mode tidak cocok).")
         }
-        val w = readU32(ko, CMP_OFFSETS[s])
+        val w = readU32(ko, profile.cmpOffsets[s])
         if ((w and (0xfffL shl 10).inv()) != 0x7100001fL) {
             throw IllegalStateException("Modul panel tidak dikenal (kode pembanding berbeda).")
         }
@@ -528,20 +711,20 @@ object RefreshPatcher {
         if (hz != cmpHz) {
             throw IllegalStateException("Slot ${s + 1} tidak konsisten.")
         }
-        val q = extBase(s)
+        val q = extBase(profile, s)
         val pll = readU32(ko, q + 4)
         val dr = readU32(ko, q + 8)
         val dyn = readU32(ko, q + 92)
-        if (readU32(ko, EXT_OFFSETS[s]) != (vss - vd).toLong() || dr != dyn || abs(pll * 2L - dr) > 1L) {
+        if (readU32(ko, profile.extOffsets[s]) != (vss - vd).toLong() || dr != dyn || abs(pll * 2L - dr) > 1L) {
             throw IllegalStateException("Slot ${s + 1}: ext_params tidak cocok.")
         }
         return SlotTiming(hz, clock, ht, vd, vss, vse, vt)
     }
 
-    private fun setSlot(ko: ByteArray, s: Int, hz: Int, f: Double, c: SlotTiming): PatchedSlotInfo {
+    private fun setSlot(ko: ByteArray, s: Int, hz: Int, f: Double, c: SlotTiming, profile: PanelProfile): PatchedSlotInfo {
         val vbp = c.vt - c.vse
         val vsa = c.vse - c.vss
-        val q = extBase(s)
+        val q = extBase(profile, s)
         val vmin = c.vd + vsa + vbp + 32
 
         var clock = (STOCK_CLOCK[s].toDouble() * f).roundToInt().toLong()
@@ -560,15 +743,15 @@ object RefreshPatcher {
         val vss = vse - vsa
         val vfp = vss - c.vd
 
-        writeU32(ko, MODE_OFFSETS[s], clock)
-        writeU16(ko, MODE_OFFSETS[s] + 16, vss)
-        writeU16(ko, MODE_OFFSETS[s] + 18, vse)
-        writeU16(ko, MODE_OFFSETS[s] + 20, vt)
-        writeU32(ko, EXT_OFFSETS[s], vfp.toLong())
+        writeU32(ko, profile.modeOffsets[s], clock)
+        writeU16(ko, profile.modeOffsets[s] + 16, vss)
+        writeU16(ko, profile.modeOffsets[s] + 18, vse)
+        writeU16(ko, profile.modeOffsets[s] + 20, vt)
+        writeU32(ko, profile.extOffsets[s], vfp.toLong())
         writeU32(ko, q + 4, (dr.toDouble() / 2.0).roundToInt().toLong())
         writeU32(ko, q + 8, dr)
         writeU32(ko, q + 92, dr)
-        writeU32(ko, CMP_OFFSETS[s], 0x7100001fL or (hz.toLong() shl 10))
+        writeU32(ko, profile.cmpOffsets[s], 0x7100001fL or (hz.toLong() shl 10))
         return PatchedSlotInfo("Slot ${s + 1}", hz, vfp, clock, dr)
     }
 
@@ -620,6 +803,7 @@ object RefreshPatcher {
 
             var pos = 0
             var koOff = -1
+            var profile: PanelProfile? = null
             while (pos + 110 < big.size && String(big, pos, 6, Charsets.US_ASCII) == "070701") {
                 fun field(k: Int): Int =
                     String(big, pos + 6 + 8 * k, 8, Charsets.US_ASCII).toInt(16)
@@ -630,8 +814,12 @@ object RefreshPatcher {
                 val p2 = (pos + 110 + nsz + 3) and 3.inv()
                 if (name.endsWith(KO_NAME)) {
                     koOff = p2
-                    if (fsz != KO_LEN) {
-                        throw IllegalStateException("Ukuran modul $KO_NAME berbeda ($fsz vs $KO_LEN byte).")
+                    profile = when (fsz) {
+                        KO_LEN_618 -> KERNEL_618_PROFILE
+                        KO_LEN_510 -> KERNEL_510_PROFILE
+                        else -> throw IllegalStateException(
+                            "Ukuran modul $KO_NAME tidak dikenal ($fsz byte; didukung $KO_LEN_510 untuk 5.10 atau $KO_LEN_618 untuk 6.18).",
+                        )
                     }
                     break
                 }
@@ -639,22 +827,30 @@ object RefreshPatcher {
                 pos = (p2 + fsz + 3) and 3.inv()
             }
 
-            if (koOff < 0) continue
-            val ko = big.copyOfRange(koOff, koOff + KO_LEN)
+            if (koOff < 0 || profile == null) continue
+            val ko = big.copyOfRange(koOff, koOff + profile.koLen)
             val cur = intArrayOf(
-                readSlot(ko, 0).hz,
-                readSlot(ko, 1).hz,
-                readSlot(ko, 2).hz,
+                readSlot(ko, 0, profile).hz,
+                readSlot(ko, 1, profile).hz,
+                readSlot(ko, 2, profile).hz,
             )
-            val isFive = isFiveSlotModule(ko)
-            val isFour = isFourSlotModule(ko)
+            val isFive = isFiveSlotModule(ko, profile)
+            val isFour = isFourSlotModule(ko, profile)
             val slotMode = when {
                 isFive -> 5
                 isFour -> 4
                 else -> 3
             }
-            val curFourHz = if (isFive) readFifthSlotHz(ko, V5_30_OFFSETS, 0) else readFourthSlotHz(ko)
-            val curFiveHz = if (isFive) readFifthSlotHz(ko, V5_144_OFFSETS, 2) else 144
+            val curFourHz = if (isFive) {
+                readFifthSlotHz(ko, profile.v5_30Offsets, 0, profile)
+            } else {
+                readFourthSlotHz(ko, profile)
+            }
+            val curFiveHz = if (isFive) {
+                readFifthSlotHz(ko, profile.v5_144Offsets, 2, profile)
+            } else {
+                144
+            }
 
             return VendorBootContext(
                 img = img,
@@ -679,6 +875,10 @@ object RefreshPatcher {
                 curFourHz = curFourHz,
                 curFiveHz = curFiveHz,
                 hasAvbFooter = hasAvbFooter,
+                profile = profile,
+                kernelLabel = profile.kernelLabel,
+                isKernel618 = profile.isKernel618,
+                koLen = profile.koLen,
             )
         }
 
@@ -699,15 +899,16 @@ object RefreshPatcher {
         bootSlot: Int? = null,
         log: (String) -> Unit,
     ): Result {
+        val profile = ctx.profile
         if (hz.size !in listOf(3, 4, 5)) {
             throw IllegalArgumentException("Jumlah slot harus 3, 4, atau 5.")
         }
         if (hz.toSet().size != hz.size) {
             throw IllegalArgumentException("Semua angka refresh rate harus berbeda satu sama lain.")
         }
-        if (hz.any { it < MIN_REFRESH_HZ || it > MAX_REFRESH_HZ }) {
+        if (hz.any { it < profile.minHz || it > profile.maxHz }) {
             throw IllegalArgumentException(
-                "Refresh rate harus bilangan bulat antara $MIN_REFRESH_HZ sampai $MAX_REFRESH_HZ Hz.",
+                "Refresh rate kernel ${profile.kernelLabel} harus bilangan bulat antara ${profile.minHz} sampai ${profile.maxHz} Hz.",
             )
         }
 
@@ -759,6 +960,16 @@ object RefreshPatcher {
             log("Mode boot (animasi boot): $bootHz Hz ($bootSlotLabel → Slot 1 fisik panel)")
         }
 
+        if (
+            profile.isKernel618 &&
+            isFive &&
+            !(hwHz[2] > hwHz[0] && hwHz[2] > hwHz[1] && hwHz[4] > hwHz[2])
+        ) {
+            throw IllegalArgumentException(
+                "Kernel 6.18 (5 slot): Slot 3 fisik harus lebih tinggi dari Slot 1 & Slot 2 fisik, dan Slot 4 tambahan (tertinggi) harus di atas Slot 3 fisik.",
+            )
+        }
+
         val img = ctx.img
         val big = ctx.big.copyOf()
         val ko = ctx.ko.copyOf()
@@ -768,19 +979,19 @@ object RefreshPatcher {
         var slot4Info: PatchedSlotInfo? = null
 
         if (isFive) {
-            fromFiveSlot(ko)
-            if (isFourSlotModule(ko)) {
-                for (chunk in ADV_SLOT4_DIFF) {
+            fromFiveSlot(ko, profile)
+            if (isFourSlotModule(ko, profile)) {
+                for (chunk in profile.diff4) {
                     val bytes = hexToBytes(chunk.threeHex)
                     System.arraycopy(bytes, 0, ko, chunk.offset, bytes.size)
                 }
             }
-            for (chunk in ADV_SLOT5_DIFF) {
+            for (chunk in profile.diff5) {
                 val bytes = hexToBytes(chunk.targetHex)
                 System.arraycopy(bytes, 0, ko, chunk.offset, bytes.size)
             }
 
-            val cs = Array(3) { readSlot(ko, it) }
+            val cs = Array(3) { readSlot(ko, it, profile) }
             val refs = intArrayOf(0, 1, 2, 0, 2)
             for (i in hwHz.indices) {
                 val s = refs[i]
@@ -790,13 +1001,13 @@ object RefreshPatcher {
                 if (need > 1.0005 && need > factor) factor = need
             }
 
-            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x]) }
+            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x], profile) }
 
             fun writeExtra(offsets: IntArray, idx: Int, label: String): PatchedSlotInfo {
                 val s = refs[idx]
                 val c = cs[s]
                 val h = hwHz[idx]
-                val clock = readU32(ko, MODE_OFFSETS[s])
+                val clock = readU32(ko, profile.modeOffsets[s])
                 val vbp = c.vt - c.vse
                 val vsa = c.vse - c.vss
                 val vt = ((clock.toDouble() * 1000.0) / (c.ht.toDouble() * h.toDouble())).roundToInt()
@@ -809,14 +1020,14 @@ object RefreshPatcher {
                 for (k in vals.indices) {
                     writeU32(ko, offsets[k], 0x52800008L or (vals[k].toLong() shl 5))
                 }
-                return PatchedSlotInfo(label, h, vss - c.vd, clock, readU32(ko, extBase(s) + 8))
+                return PatchedSlotInfo(label, h, vss - c.vd, clock, readU32(ko, extBase(profile, s) + 8))
             }
 
-            slot0Info = writeExtra(V5_30_OFFSETS, 3, "Slot 0")
-            slot4Info = writeExtra(V5_144_OFFSETS, 4, "Slot 4")
+            slot0Info = writeExtra(profile.v5_30Offsets, 3, "Slot 0")
+            slot4Info = writeExtra(profile.v5_144Offsets, 4, "Slot 4")
         } else {
-            if (isFour) toFourSlot(ko) else toThreeSlot(ko)
-            val cs = Array(3) { readSlot(ko, it) }
+            if (isFour) toFourSlot(ko, profile) else toThreeSlot(ko, profile)
+            val cs = Array(3) { readSlot(ko, it, profile) }
             for (i in hwHz.indices) {
                 val s = if (i == 3) 0 else i
                 val c = cs[s]
@@ -825,7 +1036,7 @@ object RefreshPatcher {
                 if (need > 1.0005 && need > factor) factor = need
             }
 
-            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x]) }
+            baseInfo = List(3) { x -> setSlot(ko, x, hwHz[x], factor, cs[x], profile) }
 
             if (isFour) {
                 val m = cs[0]
@@ -841,7 +1052,7 @@ object RefreshPatcher {
                 }
                 val vals = intArrayOf(vss, vse, vt)
                 for (k in vals.indices) {
-                    writeU32(ko, VT4_OFFSETS[k], 0x52800008L or (vals[k].toLong() shl 5))
+                    writeU32(ko, profile.vt4Offsets[k], 0x52800008L or (vals[k].toLong() shl 5))
                 }
                 slot0Info = PatchedSlotInfo("Slot 0", h, vss - m.vd, first.clock, first.dr)
             }
@@ -849,7 +1060,7 @@ object RefreshPatcher {
 
         var firstDiff = -1
         var lastDiff = -1
-        for (i in 0 until KO_LEN) {
+        for (i in 0 until profile.koLen) {
             if (ko[i] != ctx.ko[i]) {
                 if (firstDiff < 0) firstDiff = i
                 lastDiff = i
@@ -859,7 +1070,7 @@ object RefreshPatcher {
             throw IllegalStateException("Tidak ada perubahan pada modul panel (mode dan nilai Hz sama dengan input).")
         }
 
-        System.arraycopy(ko, 0, big, ctx.koOff, KO_LEN)
+        System.arraycopy(ko, 0, big, ctx.koOff, profile.koLen)
         val t0 = (ctx.koOff + firstDiff) / BLOCK_SIZE
         val t1 = (ctx.koOff + lastDiff) / BLOCK_SIZE
         val parts = ArrayList<ByteArray>(ctx.blocks.size)
@@ -999,6 +1210,8 @@ object RefreshPatcher {
             bootHz = bootHz,
             bootSlotLabel = bootSlotLabel,
             hasAvbFooter = ctx.hasAvbFooter,
+            kernelLabel = profile.kernelLabel,
+            isKernel618 = profile.isKernel618,
         )
     }
 }

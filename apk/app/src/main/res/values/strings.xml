@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">AX1 DRIVER</string>
-    <string name="title">AX1 DRIVER</string>
+    <string name="app_name">my X1</string>
+    <string name="title">my X1</string>
     <string name="subtitle">Patch vendor.img (EROFS / ext4 raw) Advan X1 (MT6789H / Mali-G57 MC2 r0p1, arm64-v8a) dengan payload Mesa Panfrost &amp; PanVK atau Mali-G57 r56p0 (same_process_hal_file).</string>
     <string name="subtitle_r54">Upgrade stack Mali-G57 r38p1 → r56p0 (r56p0-19eac0 vc31) pada vendor.img (EROFS / ext4 raw) Advan X1 (26 file + 5 symlink, 2 platform + 12 YUV + 8 GPU profiler dari ilfaraketik1/r56p0-payload) beserta aturan SELinux lengkap.</string>
     <string name="patch">Patch vendor.img</string>
     <string name="patch_r54">Patch vendor.img (r56p0)</string>
-    <string name="subtitle_oc">Ubah mode refresh rate panel ICNL9922 (BOE678) pada vendor_boot.img v4 Advan X1 (3 slot, 4 slot, atau 5 slot, rentang 5–165 Hz). Semua proses berjalan lokal di HP.</string>
+    <string name="subtitle_oc">Ubah mode refresh rate panel ICNL9922 (BOE678) pada vendor_boot.img v4 Advan X1 (deteksi otomatis kernel 5.10 &amp; 6.18; 3, 4, atau 5 slot; 5–165 Hz untuk 5.10 atau 1–240 Hz untuk 6.18). Semua proses berjalan lokal di HP.</string>
     <string name="patch_oc">Patch vendor_boot.img (OC Panel)</string>
     <string name="patching">Memproses…</string>
 

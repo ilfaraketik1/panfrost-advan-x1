@@ -9,9 +9,33 @@ const STOCK_CLOCK = [336920, 337053, 336122] as const;
 const STOCK_RATE = 852;
 
 const KO_NAME = "panel-fhdp-icnl9922-dsi-vdo-boe678-120hz.ko";
-const KO_LEN = 237904;
+const KO_LEN_510 = 237904;
+const KO_LEN_618 = 230032;
 export const MIN_REFRESH_HZ = 5;
 export const MAX_REFRESH_HZ = 165;
+export const MIN_REFRESH_HZ_K618 = 1;
+export const MAX_REFRESH_HZ_K618 = 240;
+
+type DiffChunk = readonly [number, string, string];
+
+export interface PanelProfile {
+  id: "5.10" | "6.18";
+  kernelLabel: "5.10" | "6.18";
+  isKernel618: boolean;
+  koLen: number;
+  modeOffsets: readonly [number, number, number];
+  extOffsets: readonly [number, number, number];
+  cmpOffsets: readonly [number, number, number];
+  diff4: ReadonlyArray<DiffChunk>;
+  vt4Offsets: readonly [number, number, number];
+  diff5: ReadonlyArray<DiffChunk>;
+  v5Offsets: {
+    readonly "30": readonly [number, number, number];
+    readonly "144": readonly [number, number, number];
+  };
+  minHz: number;
+  maxHz: number;
+}
 
 // Binary patch diff to switch Advan X1 ICNL9922 panel module between 3-slot and 4-slot modes.
 const ADV_SLOT4_DIFF: ReadonlyArray<readonly [number, string, string]> = [
@@ -207,6 +231,167 @@ const V5_OFFSETS = {
   "144": [12812, 12820, 12828],
 } as const;
 
+// Kernel 6.18 Advan X1 ICNL9922 panel module (230032 byte) 3-slot <-> 4-slot diff.
+const ADV_SLOT4_DIFF_618: ReadonlyArray<DiffChunk> = [
+  [192208, "200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9", "f30301aa01000090210000912c0000940809805288fa00390100009021000091270000940808805288fa00390100009021000091220000940808805288fa003901000090210000911d00009488ee84528822007908ef84528826007908f38452882a00790808805288fa0039a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],
+  [192388, "680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f900000094e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17", "60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa00000094e00313aae10314aa00000094a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],
+  [192900, "01030054", "1f2003d5"],
+  [217040, "b8", "b4"],
+  [217064, "bc", "b8"],
+  [217088, "c0", "c8"],
+  [217096, "1b010000b90000000000", "13010000730000003806"],
+  [217120, "1b010000ba0000000000", "15010000730000003806"],
+  [217136, "e0", "dc"],
+  [217144, "1b010000bb0000000000", "1301000073000000b006"],
+  [217160, "e8", "e0"],
+  [217168, "13", "15"],
+  [217176, "38", "b0"],
+  [217184, "ec", "f0"],
+  [217192, "15", "13"],
+  [217200, "3806", "c005"],
+  [217208, "f0", "f4"],
+  [217216, "1b010000b90000000000", "1501000073000000c005"],
+  [217232, "fc1a", "741b"],
+  [217244, "ba", "b9"],
+  [217256, "10", "80"],
+  [217268, "bb", "ba"],
+  [217280, "18", "8c"],
+  [217288, "1301000073000000b006", "1b010000bb0000000000"],
+  [217304, "1c", "b8"],
+  [217312, "1501000073000000b006", "00000000000000000000"],
+  [217328, "20", "b8"],
+  [217336, "1b010000b9", "0000000000"],
+  [217352, "2c", "b8"],
+  [217360, "1b010000ba", "0000000000"],
+  [217376, "3c", "b8"],
+  [217384, "1b010000bb", "0000000000"],
+  [217400, "68", "b8"],
+  [217408, "1301000073000000c005", "00000000000000000000"],
+  [217424, "6c", "b8"],
+  [217432, "1501000073000000c005", "00000000000000000000"],
+  [217448, "78", "b8"],
+  [217456, "13010000730000003806", "00000000000000000000"],
+  [217472, "7c", "b8"],
+  [217480, "15010000730000003806", "00000000000000000000"],
+  [217496, "88", "b8"],
+  [217504, "1301000073000000b006", "00000000000000000000"],
+  [217520, "8c", "b8"],
+  [217528, "1501000073000000b006", "00000000000000000000"],
+  [217544, "94", "b8"],
+  [217552, "1b010000bc", "0000000000"],
+  [217568, "9c", "b8"],
+  [217576, "1301000073000000dd08", "00000000000000000000"],
+  [217592, "a0", "b8"],
+  [217600, "1501000073000000dd08", "00000000000000000000"],
+  [217616, "b0", "b8"],
+  [217624, "1b010000aa", "0000000000"],
+];
+
+const VT4_OFFSETS_618 = [192284, 192292, 192300] as const;
+
+// Kernel 6.18 Advan X1 ICNL9922 panel module (230032 byte) 3-slot <-> 5-slot diff.
+const ADV_SLOT5_DIFF_618: ReadonlyArray<DiffChunk> = [
+  [192208, "200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9", "f30301aa01000090210000912c0000940809805288fa003901000090210000912700009401000090210000912400009401000090210000912100009488ee84528822007908ef84528826007908f38452882a007901000090210000911800009488378152882200790838815288260079083c8152882a0079a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],
+  [192388, "680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f9", "60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa000000940808805288fa0039e00313aae10314aa"],
+  [192440, "e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17", "a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],
+  [192884, "00", "0a"],
+  [192900, "01030054", "1f2003d5"],
+  [217040, "b8", "b4"],
+  [217064, "bc", "b8"],
+  [217088, "c0", "c8"],
+  [217096, "1b010000b90000000000", "13010000730000003806"],
+  [217120, "1b010000ba0000000000", "15010000730000003806"],
+  [217136, "e0", "d4"],
+  [217144, "1b010000bb0000000000", "1301000073000000b006"],
+  [217160, "e8", "d8"],
+  [217168, "13", "15"],
+  [217176, "38", "b0"],
+  [217184, "ec", "e0"],
+  [217192, "15", "13"],
+  [217200, "3806", "c005"],
+  [217208, "f0", "e4"],
+  [217216, "1b010000b90000000000", "1501000073000000c005"],
+  [217232, "fc1a", "041b"],
+  [217240, "1b010000ba0000000000", "1301000073000000b006"],
+  [217256, "10", "08"],
+  [217264, "1b010000bb0000000000", "1501000073000000b006"],
+  [217280, "18", "74"],
+  [217288, "1301000073000000b006", "1b010000b90000000000"],
+  [217304, "1c", "80"],
+  [217312, "1501000073000000b006", "1b010000ba0000000000"],
+  [217328, "20", "94"],
+  [217340, "b9", "bb"],
+  [217352, "2c", "b8"],
+  [217360, "1b010000ba", "0000000000"],
+  [217376, "3c", "b8"],
+  [217384, "1b010000bb", "0000000000"],
+  [217400, "68", "b8"],
+  [217408, "1301000073000000c005", "00000000000000000000"],
+  [217424, "6c", "b8"],
+  [217432, "1501000073000000c005", "00000000000000000000"],
+  [217448, "78", "b8"],
+  [217456, "13010000730000003806", "00000000000000000000"],
+  [217472, "7c", "b8"],
+  [217480, "15010000730000003806", "00000000000000000000"],
+  [217496, "88", "b8"],
+  [217504, "1301000073000000b006", "00000000000000000000"],
+  [217520, "8c", "b8"],
+  [217528, "1501000073000000b006", "00000000000000000000"],
+  [217544, "94", "b8"],
+  [217552, "1b010000bc", "0000000000"],
+  [217568, "9c", "b8"],
+  [217576, "1301000073000000dd08", "00000000000000000000"],
+  [217592, "a0", "b8"],
+  [217600, "1501000073000000dd08", "00000000000000000000"],
+  [217616, "b0", "b8"],
+  [217624, "1b010000aa", "0000000000"],
+];
+
+const V5_OFFSETS_618 = {
+  "30": [192268, 192276, 192284],
+  "144": [192304, 192312, 192320],
+} as const;
+
+const KERNEL_510_PROFILE: PanelProfile = {
+  id: "5.10",
+  kernelLabel: "5.10",
+  isKernel618: false,
+  koLen: KO_LEN_510,
+  modeOffsets: MODE_OFFSETS,
+  extOffsets: EXT_OFFSETS,
+  cmpOffsets: CMP_OFFSETS,
+  diff4: ADV_SLOT4_DIFF,
+  vt4Offsets: VT4_OFFSETS,
+  diff5: ADV_SLOT5_DIFF,
+  v5Offsets: V5_OFFSETS,
+  minHz: MIN_REFRESH_HZ,
+  maxHz: MAX_REFRESH_HZ,
+};
+
+const KERNEL_618_PROFILE: PanelProfile = {
+  id: "6.18",
+  kernelLabel: "6.18",
+  isKernel618: true,
+  koLen: KO_LEN_618,
+  modeOffsets: [0x2d0d0, 0x2d148, 0x2d1c0],
+  extOffsets: [0x250, 0xf008, 0x1ddc0],
+  cmpOffsets: [0x2f180, 0x2f178, 0x2f170],
+  diff4: ADV_SLOT4_DIFF_618,
+  vt4Offsets: VT4_OFFSETS_618,
+  diff5: ADV_SLOT5_DIFF_618,
+  v5Offsets: V5_OFFSETS_618,
+  minHz: MIN_REFRESH_HZ_K618,
+  maxHz: MAX_REFRESH_HZ_K618,
+};
+
+export function getRefreshLimits(
+  ctx?: Pick<VendorBootContext, "isKernel618"> | null,
+): { min: number; max: number } {
+  return ctx?.isKernel618
+    ? { min: MIN_REFRESH_HZ_K618, max: MAX_REFRESH_HZ_K618 }
+    : { min: MIN_REFRESH_HZ, max: MAX_REFRESH_HZ };
+}
+
 const alignPage = (x: number): number => Math.ceil(x / PAGE) * PAGE;
 const readU32 = (b: Uint8Array, o: number): number =>
   (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -230,15 +415,30 @@ const hexToBytes = (hex: string): number[] => {
   return out;
 };
 
-const VT4_SKIP_OFFSETS = new Set<number>(VT4_OFFSETS.flatMap((o) => [o, o + 1, o + 2, o + 3]));
-const V5_SKIP_OFFSETS = new Set<number>(
-  [...V5_OFFSETS["30"], ...V5_OFFSETS["144"]].flatMap((o) => [o, o + 1, o + 2, o + 3]),
-);
+const makeSkipSet = (offsets: ReadonlyArray<number>): Set<number> =>
+  new Set<number>(offsets.flatMap((o) => [o, o + 1, o + 2, o + 3]));
+
+const PROFILE_SKIP_CACHE = new WeakMap<
+  PanelProfile,
+  { vt4: Set<number>; v5: Set<number> }
+>();
+
+const getSkipSets = (profile: PanelProfile) => {
+  let cached = PROFILE_SKIP_CACHE.get(profile);
+  if (!cached) {
+    cached = {
+      vt4: makeSkipSet(profile.vt4Offsets),
+      v5: makeSkipSet([...profile.v5Offsets["30"], ...profile.v5Offsets["144"]]),
+    };
+    PROFILE_SKIP_CACHE.set(profile, cached);
+  }
+  return cached;
+};
 
 const isLz4Legacy = (b: Uint8Array, o: number): boolean =>
   LZ4_LEGACY_MAGIC.every((m, i) => b[o + i] === m);
 
-const extBase = (slot: number): number => EXT_OFFSETS[slot] - 0x68;
+const extBase = (profile: PanelProfile, slot: number): number => profile.extOffsets[slot] - 0x68;
 
 function lz4Decode(
   src: Uint8Array,
@@ -389,6 +589,10 @@ export interface VendorBootContext {
   curFourHz: number;
   curFiveHz: number;
   hasAvbFooter: boolean;
+  profile: PanelProfile;
+  kernelLabel: "5.10" | "6.18";
+  isKernel618: boolean;
+  koLen: number;
 }
 
 export interface RefreshPatchResult {
@@ -402,75 +606,95 @@ export interface RefreshPatchResult {
   bootHz: number;
   bootSlotLabel: string;
   hasAvbFooter: boolean;
+  kernelLabel: "5.10" | "6.18";
+  isKernel618: boolean;
 }
 
-export function isFiveSlotModule(ko: Uint8Array): boolean {
-  return ADV_SLOT5_DIFF.every(([offset, , fiveHex]) => {
+export function isFiveSlotModule(
+  ko: Uint8Array,
+  profile: PanelProfile = KERNEL_510_PROFILE,
+): boolean {
+  const { v5 } = getSkipSets(profile);
+  return profile.diff5.every(([offset, , fiveHex]) => {
     const bytes = hexToBytes(fiveHex);
-    return bytes.every((b, k) => V5_SKIP_OFFSETS.has(offset + k) || ko[offset + k] === b);
+    return bytes.every((b, k) => v5.has(offset + k) || ko[offset + k] === b);
   });
 }
 
-function fromFiveSlot(ko: Uint8Array): Uint8Array {
-  if (isFiveSlotModule(ko)) {
-    for (const [offset, threeHex] of ADV_SLOT5_DIFF) {
+function fromFiveSlot(ko: Uint8Array, profile: PanelProfile): Uint8Array {
+  if (isFiveSlotModule(ko, profile)) {
+    for (const [offset, threeHex] of profile.diff5) {
       ko.set(hexToBytes(threeHex), offset);
     }
   }
   return ko;
 }
 
-export function isFourSlotModule(ko: Uint8Array): boolean {
-  if (isFiveSlotModule(ko)) return false;
+export function isFourSlotModule(
+  ko: Uint8Array,
+  profile: PanelProfile = KERNEL_510_PROFILE,
+): boolean {
+  if (isFiveSlotModule(ko, profile)) return false;
+  const { vt4 } = getSkipSets(profile);
   let matchesThree = true;
   let matchesFour = true;
-  for (const [offset, threeHex, fourHex] of ADV_SLOT4_DIFF) {
+  for (const [offset, threeHex, fourHex] of profile.diff4) {
     const threeBytes = hexToBytes(threeHex);
     const fourBytes = hexToBytes(fourHex);
     for (let k = 0; k < threeBytes.length; k++) {
-      if (VT4_SKIP_OFFSETS.has(offset + k)) continue;
+      if (vt4.has(offset + k)) continue;
       if (ko[offset + k] !== threeBytes[k]) matchesThree = false;
       if (ko[offset + k] !== fourBytes[k]) matchesFour = false;
     }
   }
   if (matchesFour) return true;
   if (matchesThree) return false;
-  throw new Error("Modul panel tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).");
+  throw new Error(
+    `Modul panel kernel ${profile.kernelLabel} tidak dikenal (kode tidak cocok dengan 3-slot, 4-slot, atau 5-slot).`,
+  );
 }
 
-function toFourSlot(ko: Uint8Array): Uint8Array {
-  fromFiveSlot(ko);
-  if (!isFourSlotModule(ko)) {
-    for (const [offset, , fourHex] of ADV_SLOT4_DIFF) {
+function toFourSlot(ko: Uint8Array, profile: PanelProfile): Uint8Array {
+  fromFiveSlot(ko, profile);
+  if (!isFourSlotModule(ko, profile)) {
+    for (const [offset, , fourHex] of profile.diff4) {
       ko.set(hexToBytes(fourHex), offset);
     }
   }
   return ko;
 }
 
-function toThreeSlot(ko: Uint8Array): Uint8Array {
-  fromFiveSlot(ko);
-  if (isFourSlotModule(ko)) {
-    for (const [offset, threeHex] of ADV_SLOT4_DIFF) {
+function toThreeSlot(ko: Uint8Array, profile: PanelProfile): Uint8Array {
+  fromFiveSlot(ko, profile);
+  if (isFourSlotModule(ko, profile)) {
+    for (const [offset, threeHex] of profile.diff4) {
       ko.set(hexToBytes(threeHex), offset);
     }
   }
   return ko;
 }
 
-export function readFourthSlotHz(ko: Uint8Array): number {
-  if (!isFourSlotModule(ko)) return 30;
-  const vt = (readU32(ko, VT4_OFFSETS[2]) >>> 5) & 0xffff;
-  return Math.round((readU32(ko, MODE_OFFSETS[0]) * 1000) / (1108 * vt));
+export function readFourthSlotHz(
+  ko: Uint8Array,
+  profile: PanelProfile = KERNEL_510_PROFILE,
+): number {
+  if (!isFourSlotModule(ko, profile)) return 30;
+  const vt = (readU32(ko, profile.vt4Offsets[2]) >>> 5) & 0xffff;
+  return Math.round((readU32(ko, profile.modeOffsets[0]) * 1000) / (1108 * vt));
 }
 
-export function readFifthSlotHz(ko: Uint8Array, key: "30" | "144", refSlot: 0 | 2): number {
-  const vt = (readU32(ko, V5_OFFSETS[key][2]) >>> 5) & 0xffff;
-  return Math.round((readU32(ko, MODE_OFFSETS[refSlot]) * 1000) / (1108 * vt));
+export function readFifthSlotHz(
+  ko: Uint8Array,
+  key: "30" | "144",
+  refSlot: 0 | 2,
+  profile: PanelProfile = KERNEL_510_PROFILE,
+): number {
+  const vt = (readU32(ko, profile.v5Offsets[key][2]) >>> 5) & 0xffff;
+  return Math.round((readU32(ko, profile.modeOffsets[refSlot]) * 1000) / (1108 * vt));
 }
 
-function readSlot(ko: Uint8Array, s: number): SlotTiming {
-  const m = MODE_OFFSETS[s];
+function readSlot(ko: Uint8Array, s: number, profile: PanelProfile): SlotTiming {
+  const m = profile.modeOffsets[s];
   const clock = readU32(ko, m);
   const hd = readU16(ko, m + 4);
   const ht = readU16(ko, m + 10);
@@ -481,7 +705,7 @@ function readSlot(ko: Uint8Array, s: number): SlotTiming {
   if (hd !== 1080 || ht !== 1108 || vd !== 2460) {
     throw new Error("Modul panel tidak dikenal (timing mode tidak cocok).");
   }
-  const w = readU32(ko, CMP_OFFSETS[s]);
+  const w = readU32(ko, profile.cmpOffsets[s]);
   if ((w & ~(0xfff << 10)) >>> 0 !== 0x7100001f) {
     throw new Error("Modul panel tidak dikenal (kode pembanding berbeda).");
   }
@@ -489,11 +713,11 @@ function readSlot(ko: Uint8Array, s: number): SlotTiming {
   if (hz !== ((w >>> 10) & 0xfff)) {
     throw new Error(`Slot ${s + 1} tidak konsisten.`);
   }
-  const q = extBase(s);
+  const q = extBase(profile, s);
   const pll = readU32(ko, q + 4);
   const dr = readU32(ko, q + 8);
   const dyn = readU32(ko, q + 92);
-  if (readU32(ko, EXT_OFFSETS[s]) !== vss - vd || dr !== dyn || Math.abs(pll * 2 - dr) > 1) {
+  if (readU32(ko, profile.extOffsets[s]) !== vss - vd || dr !== dyn || Math.abs(pll * 2 - dr) > 1) {
     throw new Error(`Slot ${s + 1}: ext_params tidak cocok.`);
   }
   return { hz, clock, ht, vd, vss, vse, vt };
@@ -505,10 +729,11 @@ function setSlot(
   hz: number,
   f: number,
   c: SlotTiming,
+  profile: PanelProfile,
 ): PatchedSlotInfo {
   const vbp = c.vt - c.vse;
   const vsa = c.vse - c.vss;
-  const q = extBase(s);
+  const q = extBase(profile, s);
   const vmin = c.vd + vsa + vbp + 32;
 
   let clock = Math.round(STOCK_CLOCK[s] * f);
@@ -533,15 +758,15 @@ function setSlot(
     );
   }
 
-  writeU32(ko, MODE_OFFSETS[s], clock);
-  writeU16(ko, MODE_OFFSETS[s] + 16, vss);
-  writeU16(ko, MODE_OFFSETS[s] + 18, vse);
-  writeU16(ko, MODE_OFFSETS[s] + 20, vt);
-  writeU32(ko, EXT_OFFSETS[s], vfp);
+  writeU32(ko, profile.modeOffsets[s], clock);
+  writeU16(ko, profile.modeOffsets[s] + 16, vss);
+  writeU16(ko, profile.modeOffsets[s] + 18, vse);
+  writeU16(ko, profile.modeOffsets[s] + 20, vt);
+  writeU32(ko, profile.extOffsets[s], vfp);
   writeU32(ko, q + 4, Math.round(dr / 2));
   writeU32(ko, q + 8, dr);
   writeU32(ko, q + 92, dr);
-  writeU32(ko, CMP_OFFSETS[s], (0x7100001f | (hz << 10)) >>> 0);
+  writeU32(ko, profile.cmpOffsets[s], (0x7100001f | (hz << 10)) >>> 0);
   return { slotLabel: `Slot ${s + 1}`, hz, vfp, clock, dr };
 }
 
@@ -596,6 +821,7 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
 
     let pos = 0;
     let koOff = -1;
+    let profile: PanelProfile | null = null;
     while (pos + 110 < big.length && dec.decode(big.subarray(pos, pos + 6)) === "070701") {
       const h = (k: number) =>
         parseInt(dec.decode(big.subarray(pos + 6 + 8 * k, pos + 14 + 8 * k)), 16);
@@ -605,8 +831,14 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
       const p2 = (pos + 110 + nsz + 3) & ~3;
       if (name.endsWith(KO_NAME)) {
         koOff = p2;
-        if (fsz !== KO_LEN) {
-          throw new Error(`Ukuran modul ${KO_NAME} berbeda (${fsz} vs ${KO_LEN} byte).`);
+        if (fsz === KO_LEN_618) {
+          profile = KERNEL_618_PROFILE;
+        } else if (fsz === KO_LEN_510) {
+          profile = KERNEL_510_PROFILE;
+        } else {
+          throw new Error(
+            `Ukuran modul ${KO_NAME} tidak dikenal (${fsz} byte; didukung ${KO_LEN_510} untuk 5.10 atau ${KO_LEN_618} untuk 6.18).`,
+          );
         }
         break;
       }
@@ -614,18 +846,20 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
       pos = (p2 + fsz + 3) & ~3;
     }
 
-    if (koOff < 0) continue;
-    const ko = big.slice(koOff, koOff + KO_LEN);
+    if (koOff < 0 || !profile) continue;
+    const ko = big.slice(koOff, koOff + profile.koLen);
     const cur: [number, number, number] = [
-      readSlot(ko, 0).hz,
-      readSlot(ko, 1).hz,
-      readSlot(ko, 2).hz,
+      readSlot(ko, 0, profile).hz,
+      readSlot(ko, 1, profile).hz,
+      readSlot(ko, 2, profile).hz,
     ];
-    const isFiveSlot = isFiveSlotModule(ko);
-    const isFourSlot = isFourSlotModule(ko);
+    const isFiveSlot = isFiveSlotModule(ko, profile);
+    const isFourSlot = isFourSlotModule(ko, profile);
     const slotMode: 3 | 4 | 5 = isFiveSlot ? 5 : isFourSlot ? 4 : 3;
-    const curFourHz = isFiveSlot ? readFifthSlotHz(ko, "30", 0) : readFourthSlotHz(ko);
-    const curFiveHz = isFiveSlot ? readFifthSlotHz(ko, "144", 2) : 144;
+    const curFourHz = isFiveSlot
+      ? readFifthSlotHz(ko, "30", 0, profile)
+      : readFourthSlotHz(ko, profile);
+    const curFiveHz = isFiveSlot ? readFifthSlotHz(ko, "144", 2, profile) : 144;
 
     return {
       img,
@@ -650,6 +884,10 @@ export function analyzeVendorBoot(buf: ArrayBuffer): VendorBootContext {
       curFourHz,
       curFiveHz,
       hasAvbFooter,
+      profile,
+      kernelLabel: profile.kernelLabel,
+      isKernel618: profile.isKernel618,
+      koLen: profile.koLen,
     };
   }
 
@@ -673,6 +911,7 @@ export function patchVendorBoot(
   log: (line: string) => void,
   bootIndex: number | "auto" = "auto",
 ): RefreshPatchResult {
+  const profile = ctx.profile;
   const isFiveSlot = hz.length === 5;
   const isFourSlot = hz.length === 4;
   const slotMode: 3 | 4 | 5 = isFiveSlot ? 5 : isFourSlot ? 4 : 3;
@@ -680,9 +919,9 @@ export function patchVendorBoot(
   if (new Set(hz).size !== hz.length) {
     throw new Error("Semua angka refresh rate harus berbeda satu sama lain.");
   }
-  if (hz.some((h) => !Number.isInteger(h) || h < MIN_REFRESH_HZ || h > MAX_REFRESH_HZ)) {
+  if (hz.some((h) => !Number.isInteger(h) || h < profile.minHz || h > profile.maxHz)) {
     throw new Error(
-      `Refresh rate harus bilangan bulat antara ${MIN_REFRESH_HZ} sampai ${MAX_REFRESH_HZ} Hz.`,
+      `Refresh rate kernel ${profile.kernelLabel} harus bilangan bulat antara ${profile.minHz} sampai ${profile.maxHz} Hz.`,
     );
   }
 
@@ -729,6 +968,16 @@ export function patchVendorBoot(
     log(`Mode boot (animasi boot): ${bootHz} Hz (${bootSlotLabel} → Slot 1 fisik panel)`);
   }
 
+  if (
+    profile.isKernel618 &&
+    isFiveSlot &&
+    !(hwHz[2] > hwHz[0] && hwHz[2] > hwHz[1] && hwHz[4] > hwHz[2])
+  ) {
+    throw new Error(
+      "Kernel 6.18 (5 slot): Slot 3 fisik harus lebih tinggi dari Slot 1 & Slot 2 fisik, dan Slot 4 tambahan (tertinggi) harus di atas Slot 3 fisik.",
+    );
+  }
+
   const { img, lens, blocks, ents, ei } = ctx;
   const big = ctx.big.slice();
   let ko: Uint8Array;
@@ -739,17 +988,17 @@ export function patchVendorBoot(
 
   if (isFiveSlot) {
     ko = ctx.ko.slice();
-    fromFiveSlot(ko);
-    if (isFourSlotModule(ko)) {
-      for (const [offset, threeHex] of ADV_SLOT4_DIFF) {
+    fromFiveSlot(ko, profile);
+    if (isFourSlotModule(ko, profile)) {
+      for (const [offset, threeHex] of profile.diff4) {
         ko.set(hexToBytes(threeHex), offset);
       }
     }
-    for (const [offset, , fiveHex] of ADV_SLOT5_DIFF) {
+    for (const [offset, , fiveHex] of profile.diff5) {
       ko.set(hexToBytes(fiveHex), offset);
     }
 
-    const cs = [0, 1, 2].map((x) => readSlot(ko, x));
+    const cs = [0, 1, 2].map((x) => readSlot(ko, x, profile));
     const refs = [0, 1, 2, 0, 2] as const;
     hwHz.forEach((h, i) => {
       const s = refs[i];
@@ -761,13 +1010,13 @@ export function patchVendorBoot(
       }
     });
 
-    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
+    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x], profile));
 
     const writeExtra = (key: "30" | "144", idx: 3 | 4, label: string): PatchedSlotInfo => {
       const s = refs[idx];
       const c = cs[s];
       const h = hwHz[idx];
-      const clock = readU32(ko, MODE_OFFSETS[s]);
+      const clock = readU32(ko, profile.modeOffsets[s]);
       const vbp = c.vt - c.vse;
       const vsa = c.vse - c.vss;
       const vt = Math.round((clock * 1000) / (c.ht * h));
@@ -778,22 +1027,22 @@ export function patchVendorBoot(
       }
       const vals = [vss, vse, vt] as const;
       vals.forEach((v, k) => {
-        writeU32(ko, V5_OFFSETS[key][k], (0x52800008 | (v << 5)) >>> 0);
+        writeU32(ko, profile.v5Offsets[key][k], (0x52800008 | (v << 5)) >>> 0);
       });
       return {
         slotLabel: label,
         hz: h,
         vfp: vss - c.vd,
         clock,
-        dr: readU32(ko, extBase(s) + 8),
+        dr: readU32(ko, extBase(profile, s) + 8),
       };
     };
 
     slot0Info = writeExtra("30", 3, "Slot 0");
     slot4Info = writeExtra("144", 4, "Slot 4");
   } else {
-    ko = (isFourSlot ? toFourSlot : toThreeSlot)(ctx.ko.slice());
-    const cs = [0, 1, 2].map((x) => readSlot(ko, x));
+    ko = (isFourSlot ? toFourSlot : toThreeSlot)(ctx.ko.slice(), profile);
+    const cs = [0, 1, 2].map((x) => readSlot(ko, x, profile));
 
     hwHz.forEach((h, i) => {
       const x = i === 3 ? 0 : i;
@@ -805,7 +1054,7 @@ export function patchVendorBoot(
       }
     });
 
-    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x]));
+    baseInfo = hwHz.slice(0, 3).map((h, x) => setSlot(ko, x, h, factor, cs[x], profile));
 
     if (isFourSlot) {
       const m = cs[0];
@@ -821,7 +1070,7 @@ export function patchVendorBoot(
       }
       const vals = [vss, vse, vt] as const;
       vals.forEach((v, k) => {
-        writeU32(ko, VT4_OFFSETS[k], (0x52800008 | (v << 5)) >>> 0);
+        writeU32(ko, profile.vt4Offsets[k], (0x52800008 | (v << 5)) >>> 0);
       });
       slot0Info = { slotLabel: "Slot 0", hz: h, vfp: vss - m.vd, clock: first.clock, dr: first.dr };
     }
@@ -829,7 +1078,7 @@ export function patchVendorBoot(
 
   let firstDiff = -1;
   let lastDiff = -1;
-  for (let i = 0; i < KO_LEN; i++) {
+  for (let i = 0; i < profile.koLen; i++) {
     if (ko[i] !== ctx.ko[i]) {
       if (firstDiff < 0) firstDiff = i;
       lastDiff = i;
@@ -973,7 +1222,9 @@ export function patchVendorBoot(
     bootHz,
     bootSlotLabel,
     hasAvbFooter: ctx.hasAvbFooter,
+    kernelLabel: profile.kernelLabel,
+    isKernel618: profile.isKernel618,
   };
 }
 
-export { KO_NAME };
+export { KO_NAME, KO_LEN_510, KO_LEN_618, KERNEL_510_PROFILE, KERNEL_618_PROFILE };

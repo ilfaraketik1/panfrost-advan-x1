@@ -1,4 +1,4 @@
-name: Android APK (AX1 DRIVER)
+name: Android APK (my X1)
 
 on:
   push:
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build AX1-DRIVER.apk
+    name: Build my-X1.apk
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -333,22 +333,22 @@ jobs:
           mkdir -p out
           APK_SRC="$(find apk/app/build/outputs/apk/release -maxdepth 1 -name 'app-release*.apk' | head -n1)"
           test -n "${APK_SRC}" || { echo "APK output not found" >&2; exit 1; }
-          cp "${APK_SRC}" out/AX1-DRIVER.apk
+          cp "${APK_SRC}" out/my-X1.apk
 
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
           if [ -n "${APKSIGNER}" ]; then
-            "${APKSIGNER}" verify --print-certs out/AX1-DRIVER.apk
+            "${APKSIGNER}" verify --print-certs out/my-X1.apk
           fi
 
-          (cd out && sha256sum AX1-DRIVER.apk > SHA256SUMS.txt)
+          (cd out && sha256sum my-X1.apk > SHA256SUMS.txt)
           ls -lh out/
           cat out/SHA256SUMS.txt
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: AX1-DRIVER-APK
+          name: my-X1-APK
           path: |
-            out/AX1-DRIVER.apk
+            out/my-X1.apk
             out/SHA256SUMS.txt
           if-no-files-found: error

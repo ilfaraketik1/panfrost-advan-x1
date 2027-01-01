@@ -8,6 +8,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.security.MessageDigest
 import java.util.UUID
 
@@ -16,7 +17,7 @@ import java.util.UUID
  *   salin input SAF -> deteksi magic header (raw EROFS / ext4)
  *   -> extract via libextract_erofs.so (EROFS) atau Ext4Support (ext4)
  *   -> verifikasi SHA-256 & overlay 26 file r56p0 vc31 (lib64/, bin/hw/, etc/) + 5 symlink dari assets/r54/vendor/
- *   -> tambah fs_config (0755 untuk bin/hw/*) & SELinux file_contexts.add + exact-path labels
+ *   -> tambah fs_config (0755 untuk biner bin/hw/) & SELinux file_contexts.add + exact-path labels
  *   -> merge Mali platform, 12 YUV bucket & GPU profiler prop (system.prop) & opsional loader stok Mali
  *   -> repack via libmkfs_erofs.so (EROFS) atau libmke2fs.so + libe2fsdroid.so (ext4) -> simpan ke SAF.
  */
@@ -31,12 +32,12 @@ class R54Patcher(private val context: Context) {
         G720(
             "g720",
             "Mali-G720 MC8",
-            "Tidak tersedia pada r56p0 (offset spoof khusus biner r54p1).",
+            "Patch biner r56p0 (libGLES_mali_r56_g720) → Mali-G720 MC8.",
         ),
         G925(
             "g925",
             "Mali-G925-Immortalis MC12",
-            "Tidak tersedia pada r56p0 (offset spoof khusus biner r54p1).",
+            "Patch biner r56p0 (libGLES_mali_r56_g925) → Mali-G925-Immortalis MC12.",
         ),
     }
 
@@ -417,20 +418,48 @@ class R54Patcher(private val context: Context) {
         return out
     }
 
+    private fun hexToBytes(hex: String): ByteArray {
+        val out = ByteArray(hex.length / 2)
+        for (i in out.indices) {
+            out[i] = hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+        return out
+    }
+
     private suspend fun applyGpuSpoof(
         target: File,
         spoof: GpuSpoof,
         log: suspend (String) -> Unit,
     ) {
         if (spoof == GpuSpoof.DEFAULT) return
-        if (target.length() != MALI_R54P1_DRIVER_EXPECTED_SIZE) {
+        if (target.length() != MALI_R56P0_DRIVER_EXPECTED_SIZE) {
             throw PatchException(
-                "Spoof GPU biner (${spoof.label}) hanya tersedia untuk r54p1 " +
-                    "($MALI_R54P1_DRIVER_EXPECTED_SIZE byte) dan tidak kompatibel dengan " +
-                    "Mali r56p0-19eac0 (${target.length()} byte). Gunakan Mali-G57 MC2 (Default).",
+                "Ukuran libGLES_mali.so tidak sesuai untuk spoof r56p0 " +
+                    "(${target.length()} vs $MALI_R56P0_DRIVER_EXPECTED_SIZE byte).",
             )
         }
-        log("  spoof skipped: r56p0-19eac0 uses default Mali-G57 MC2")
+        val patches = R56_GPU_SPOOF_PATCHES[spoof]
+            ?: throw PatchException("Mode spoof GPU tidak dikenal: ${spoof.id}")
+        RandomAccessFile(target, "rw").use { raf ->
+            for (patch in patches) {
+                val expected = hexToBytes(patch.expectedHex)
+                val actual = ByteArray(expected.size)
+                raf.seek(patch.offset)
+                raf.readFully(actual)
+                if (!actual.contentEquals(expected)) {
+                    throw PatchException(
+                        "Offset spoof ${spoof.label} (0x${patch.offset.toString(16)}) tidak cocok dengan biner r56p0-19eac0.",
+                    )
+                }
+            }
+            for (patch in patches) {
+                val repl = hexToBytes(patch.replacementHex)
+                raf.seek(patch.offset)
+                raf.write(repl)
+            }
+        }
+        val digest = sha256File(target)
+        log("  spoof GPU: ${spoof.label} (${patches.size} patch, sha256 ${digest.take(12)}...)")
     }
 
     private fun sha256File(file: File): String {
@@ -781,8 +810,42 @@ class R54Patcher(private val context: Context) {
             "lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so",
         )
 
+        private data class GpuSpoofPatch(
+            val offset: Long,
+            val expectedHex: String,
+            val replacementHex: String,
+        )
+
         private const val MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so"
-        private const val MALI_R54P1_DRIVER_EXPECTED_SIZE = 51382617L
+        private const val MALI_R56P0_DRIVER_EXPECTED_SIZE = 52034337L
+
+        // Verified byte-for-byte against libGLES_mali_r56_g720.zip and libGLES_mali_r56_g925.zip.
+        private val R56_GPU_SPOOF_PATCHES: Map<GpuSpoof, List<GpuSpoofPatch>> = mapOf(
+            GpuSpoof.G720 to listOf(
+                GpuSpoofPatch(0x98L, "9c", "ae"),
+                GpuSpoofPatch(0xa0L, "9c", "ae"),
+                GpuSpoofPatch(
+                    0x8d1da0L,
+                    "00000000000000000000000000",
+                    "4d616c692d47373230204d4338",
+                ),
+                GpuSpoofPatch(0x1f42678L, "020f", "624c"),
+                GpuSpoofPatch(0x1f4267bL, "b0", "f0"),
+                GpuSpoofPatch(0x1f4267dL, "200b", "8036"),
+            ),
+            GpuSpoof.G925 to listOf(
+                GpuSpoofPatch(0x98L, "9c", "bb"),
+                GpuSpoofPatch(0xa0L, "9c", "bb"),
+                GpuSpoofPatch(
+                    0x8d1da0L,
+                    "0000000000000000000000000000000000000000000000000000",
+                    "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
+                ),
+                GpuSpoofPatch(0x1f42678L, "020f", "624c"),
+                GpuSpoofPatch(0x1f4267bL, "b0", "f0"),
+                GpuSpoofPatch(0x1f4267dL, "200b", "8036"),
+            ),
+        )
 
         private val STOCK_MALI_PROPS = listOf(
             "ro.hardware.egl" to "meow",

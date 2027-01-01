@@ -3,10 +3,13 @@ import { AlertTriangle, Download, RotateCcw } from "lucide-react";
 import {
   KO_NAME,
   MAX_REFRESH_HZ,
+  MAX_REFRESH_HZ_K618,
   MIN_REFRESH_HZ,
+  MIN_REFRESH_HZ_K618,
   type RefreshPatchResult,
   type VendorBootContext,
   analyzeVendorBoot,
+  getRefreshLimits,
   patchVendorBoot,
 } from "./refreshPatcher.ts";
 import { formatBytes } from "./shared.ts";
@@ -77,7 +80,15 @@ export default function RefreshPatcherPage() {
     setLogLines((prev) => [...prev, line]);
   };
 
-  const buildFilename = (mode: SlotMode, nextSlots: SlotTuple): string => {
+  const limits = getRefreshLimits(ctx);
+
+  const buildFilename = (
+    mode: SlotMode,
+    nextSlots: SlotTuple,
+    targetCtx: VendorBootContext | null = ctx,
+  ): string => {
+    const targetLimits = getRefreshLimits(targetCtx);
+    const prefix = targetCtx?.isKernel618 ? "vendor_boot_advanx1_6_18" : "vendor_boot_advanx1";
     const ordered =
       mode === "5"
         ? [nextSlots[3], nextSlots[0], nextSlots[1], nextSlots[2], nextSlots[4]]
@@ -85,10 +96,10 @@ export default function RefreshPatcherPage() {
           ? [nextSlots[3], nextSlots[0], nextSlots[1], nextSlots[2]]
           : [nextSlots[0], nextSlots[1], nextSlots[2]];
     const nums = ordered.map((v) => Number(v));
-    if (nums.every((n) => Number.isInteger(n) && n >= MIN_REFRESH_HZ && n <= MAX_REFRESH_HZ)) {
-      return `vendor_boot_advanx1_${nums.join("-")}hz.img`;
+    if (nums.every((n) => Number.isInteger(n) && n >= targetLimits.min && n <= targetLimits.max)) {
+      return `${prefix}_${nums.join("-")}hz.img`;
     }
-    return "vendor_boot_advanx1_oc.img";
+    return `${prefix}_oc.img`;
   };
 
   const handleSelectFile = async (file: File | undefined) => {
@@ -118,15 +129,19 @@ export default function RefreshPatcherPage() {
       setSlotMode(detectedMode);
       setSlots(nextSlots);
       setBootMode("auto");
-      setOutputName(buildFilename(detectedMode, nextSlots));
+      setOutputName(buildFilename(detectedMode, nextSlots, parsed));
       setProgress(0);
       setStageLabel("");
 
       const currentOrder = getOrderedCurrentHz(parsed);
-      appendLog(`OK: header vendor_boot v4 Advan X1 terdeteksi (${formatBytes(parsed.img.length)})`);
-      appendLog(`Modul panel: ${KO_NAME} (${detectedMode} slot)`);
       appendLog(
-        `Mode saat ini: ${currentOrder.join(" / ")} Hz · Footer AVB: ${parsed.hasAvbFooter ? "ada" : "tidak ada"}`,
+        `OK: header vendor_boot v4 Advan X1 terdeteksi (${formatBytes(parsed.img.length)})`,
+      );
+      appendLog(
+        `Modul panel: ${KO_NAME} (kernel ${parsed.kernelLabel}, ${parsed.koLen.toLocaleString()} byte, ${detectedMode} slot)`,
+      );
+      appendLog(
+        `Mode saat ini: ${currentOrder.join(" / ")} Hz · Rentang Hz: ${parsed.profile.minHz}–${parsed.profile.maxHz} Hz · Footer AVB: ${parsed.hasAvbFooter ? "ada" : "tidak ada"}`,
       );
     } catch (err) {
       const msg = (err as Error).message || "Gagal membaca vendor_boot.img.";
@@ -152,14 +167,14 @@ export default function RefreshPatcherPage() {
 
   const updateSlot = (index: 0 | 1 | 2 | 3 | 4, rawValue: string) => {
     let clean = rawValue.replace(/\D/g, "").slice(0, 3);
-    if (clean !== "" && Number(clean) > MAX_REFRESH_HZ) {
-      clean = String(MAX_REFRESH_HZ);
+    if (clean !== "" && Number(clean) > limits.max) {
+      clean = String(limits.max);
     }
     setSlots((prev) => {
       const next: SlotTuple = [prev[0], prev[1], prev[2], prev[3], prev[4]];
       next[index] = clean;
       if (ctx) {
-        setOutputName(buildFilename(slotMode, next));
+        setOutputName(buildFilename(slotMode, next, ctx));
       }
       return next;
     });
@@ -241,9 +256,9 @@ export default function RefreshPatcherPage() {
             ])
           : ([Number(slots[0]), Number(slots[1]), Number(slots[2])] as [number, number, number]);
 
-    if (hz.some((h) => !Number.isInteger(h) || h < MIN_REFRESH_HZ || h > MAX_REFRESH_HZ)) {
+    if (hz.some((h) => !Number.isInteger(h) || h < limits.min || h > limits.max)) {
       setErrorMsg(
-        `Semua slot refresh rate harus berupa bilangan bulat antara ${MIN_REFRESH_HZ} sampai ${MAX_REFRESH_HZ} Hz.`,
+        `Semua slot refresh rate kernel ${ctx.kernelLabel} harus berupa bilangan bulat antara ${limits.min} sampai ${limits.max} Hz.`,
       );
       return;
     }
@@ -258,7 +273,7 @@ export default function RefreshPatcherPage() {
         : slotMode === "4"
           ? [hz[3], hz[0], hz[1], hz[2]]
           : [...hz];
-    const defaultName = `vendor_boot_advanx1_${orderedDisplay.join("-")}hz.img`;
+    const defaultName = buildFilename(slotMode, slots, ctx);
     const fileName = (outputName.trim() || defaultName).replace(/[^a-zA-Z0-9._-]/g, "_");
 
     setBusy(true);
@@ -269,7 +284,7 @@ export default function RefreshPatcherPage() {
 
     const prevOrder = getOrderedCurrentHz(ctx);
     setLogLines([
-      `target: Advan X1 panel ICNL9922 (BOE678) · ${slotMode} slot`,
+      `target: Advan X1 panel ICNL9922 (BOE678) · kernel ${ctx.kernelLabel} · ${slotMode} slot`,
       `mode asli: ${prevOrder.join(" / ")} Hz (${ctx.slotMode} slot) -> target: ${orderedDisplay.join(" / ")} Hz (${slotMode} slot)`,
     ]);
 
@@ -342,12 +357,18 @@ export default function RefreshPatcherPage() {
       <p className="text-sm text-muted leading-relaxed -mt-1.5">
         Ubah mode refresh rate panel <strong className="text-fg font-medium">ICNL9922 (BOE678)</strong>{" "}
         pada <code className="text-fg/90 font-mono text-[13px]">vendor_boot.img</code> v4 Advan X1
-        (mode <code className="text-fg/90 font-mono text-[12px]">3 slot</code>,{" "}
+        (deteksi otomatis <strong className="text-fg font-medium">kernel 5.10 &amp; 6.18</strong>;{" "}
+        <code className="text-fg/90 font-mono text-[12px]">3 slot</code>,{" "}
         <code className="text-fg/90 font-mono text-[12px]">4 slot</code>, atau{" "}
-        <code className="text-fg/90 font-mono text-[12px]">5 slot</code>, rentang{" "}
+        <code className="text-fg/90 font-mono text-[12px]">5 slot</code>; rentang{" "}
         <code className="text-fg/90 font-mono text-[12px]">
           {MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz
-        </code>). Semua proses berjalan langsung di browser — file tidak diunggah ke server.
+        </code>{" "}
+        untuk 5.10 atau{" "}
+        <code className="text-fg/90 font-mono text-[12px]">
+          {MIN_REFRESH_HZ_K618}–{MAX_REFRESH_HZ_K618} Hz
+        </code>{" "}
+        untuk 6.18). Semua proses berjalan langsung di browser — file tidak diunggah ke server.
       </p>
 
       {/* File picker & slot controls */}
@@ -358,7 +379,7 @@ export default function RefreshPatcherPage() {
             {inputFile && (
               <span className="text-xs font-mono text-muted">
                 {formatBytes(inputFile.size)}
-                {ctx ? ` · ${getOrderedCurrentHz(ctx).join("/")} Hz` : ""}
+                {ctx ? ` · Kernel ${ctx.kernelLabel} · ${getOrderedCurrentHz(ctx).join("/")} Hz` : ""}
               </span>
             )}
           </div>
@@ -462,8 +483,8 @@ export default function RefreshPatcherPage() {
                       <input
                         type="number"
                         inputMode="numeric"
-                        min={MIN_REFRESH_HZ}
-                        max={MAX_REFRESH_HZ}
+                        min={limits.min}
+                        max={limits.max}
                         disabled={busy}
                         value={slots[item.idx]}
                         onChange={(e) => updateSlot(item.idx, e.target.value)}
@@ -543,11 +564,18 @@ export default function RefreshPatcherPage() {
               </label>
 
               <p className="text-xs text-muted leading-relaxed">
-                Semua angka harus berbeda ({MIN_REFRESH_HZ}–{MAX_REFRESH_HZ} Hz). Mode boot dipilih
-                terpisah di atas, jadi Slot 1 boleh diset ke Hz rendah tanpa membuat animasi boot
-                patah-patah. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan di semua slot
-                (overclock). Simpan <code className="font-mono text-fg/80">vendor_boot.img</code>{" "}
-                asli untuk cadangan.
+                Semua angka harus berbeda ({limits.min}–{limits.max} Hz · kernel {ctx.kernelLabel}).
+                Mode boot dipilih terpisah di atas, jadi Slot 1 boleh diset ke Hz rendah tanpa membuat
+                animasi boot patah-patah.{" "}
+                {ctx.isKernel618 && slotMode === "5" && (
+                  <>
+                    Untuk kernel 6.18 mode 5 slot: Slot 3 fisik harus lebih tinggi dari Slot 1 &amp;
+                    Slot 2 fisik, dan Slot 4 tambahan (tertinggi) harus di atas Slot 3 fisik.{" "}
+                  </>
+                )}
+                Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan di semua slot (overclock).
+                Simpan <code className="font-mono text-fg/80">vendor_boot.img</code> asli untuk
+                cadangan.
               </p>
             </div>
 
@@ -606,8 +634,8 @@ export default function RefreshPatcherPage() {
             <div className="text-sm">
               <div className="font-semibold">Image vendor_boot OC panel siap diunduh</div>
               <div className="text-xs text-muted font-mono mt-0.5">
-                {doneState.fileName} · {formatBytes(doneState.result.out.length)} ·{" "}
-                {doneState.result.slotMode} slot ·{" "}
+                {doneState.fileName} · {formatBytes(doneState.result.out.length)} · Kernel{" "}
+                {doneState.result.kernelLabel} · {doneState.result.slotMode} slot ·{" "}
                 {doneState.result.orderedHz.join("/")} Hz · Boot {doneState.result.bootHz} Hz · DSI{" "}
                 {doneState.result.info[0].dr} Mbps · AVB{" "}
                 {doneState.result.hasAvbFooter ? "dipertahankan" : "tanpa footer"}

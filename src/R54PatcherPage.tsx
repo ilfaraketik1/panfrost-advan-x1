@@ -108,7 +108,25 @@ interface R54PatchDoneResult {
 }
 
 type FileFilter = "all" | "added" | "modified";
-type GpuSpoofOption = "default";
+type GpuSpoofOption = "default" | "g720" | "g925";
+
+const GPU_SPOOF_OPTIONS: Array<{ id: GpuSpoofOption; label: string; desc: string }> = [
+  {
+    id: "default",
+    label: "Mali-G57 MC2 (Default)",
+    desc: "Nama GPU bawaan libGLES_mali.so r56p0-19eac0.",
+  },
+  {
+    id: "g720",
+    label: "Mali-G720 MC8",
+    desc: "Patch biner r56p0 (libGLES_mali_r56_g720) → Mali-G720 MC8.",
+  },
+  {
+    id: "g925",
+    label: "Mali-G925-Immortalis MC12",
+    desc: "Patch biner r56p0 (libGLES_mali_r56_g925) → Mali-G925-Immortalis MC12.",
+  },
+];
 
 export default function R54PatcherPage() {
   const [inputFile, setInputFile] = useState<File | null>(null);
@@ -119,7 +137,7 @@ export default function R54PatcherPage() {
   const [applyEglYuvProps, setApplyEglYuvProps] = useState(true);
   const [enforceStockMaliProps, setEnforceStockMaliProps] = useState(false);
   const [verifyChecksums, setVerifyChecksums] = useState(true);
-  const gpuSpoof: GpuSpoofOption = "default";
+  const [gpuSpoof, setGpuSpoof] = useState<GpuSpoofOption>("default");
 
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [payloadOpen, setPayloadOpen] = useState(true);
@@ -505,14 +523,31 @@ export default function R54PatcherPage() {
             </span>
           </label>
 
-          <div className="flex flex-col gap-1 pt-2 border-t border-border/70">
+          <div className="flex flex-col gap-2 pt-2 border-t border-border/70">
             <span className="text-xs font-semibold text-fg">
-              Info Spoof GPU (<code className="font-mono">libGLES_mali.so</code>)
+              Mode Spoof GPU (<code className="font-mono">libGLES_mali.so</code> r56p0)
             </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {GPU_SPOOF_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setGpuSpoof(opt.id)}
+                  className={`px-3 py-2 rounded-md text-xs text-left border transition-colors cursor-pointer disabled:opacity-50 ${
+                    gpuSpoof === opt.id
+                      ? "bg-accent text-accent-fg border-accent font-semibold"
+                      : "bg-entry-bg text-fg border-border hover:bg-border/40"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <span className="text-xs text-muted">
-              Memakai nama bawaan <strong className="text-fg font-medium">Mali-G57 MC2 (Default)</strong>.
-              Offset spoof biner khusus r54p1 tidak aktif pada{" "}
-              <code className="font-mono">r56p0-19eac0</code> agar driver tidak corrupt.
+              {GPU_SPOOF_OPTIONS.find((opt) => opt.id === gpuSpoof)?.desc} Hanya mengubah string
+              nama GPU &amp; header ELF terkait pada <code className="font-mono">r56p0-19eac0</code>{" "}
+              (performa hardware tetap Mali-G57 MC2).
             </span>
           </div>
         </div>
@@ -880,7 +915,8 @@ export default function R54PatcherPage() {
                 {doneState.result.inputFormat.toUpperCase()}
                 {doneState.result.inputWasSparse ? " (sparse)" : " (raw)"} ·{" "}
                 {doneState.result.overlaidCount} file · {doneState.result.seLinuxRulesAdded}{" "}
-                SELinux · {doneState.result.propsMerged} prop
+                SELinux · {doneState.result.propsMerged} prop · Spoof{" "}
+                {doneState.result.gpuSpoof ?? "default"}
               </div>
             </div>
             <a

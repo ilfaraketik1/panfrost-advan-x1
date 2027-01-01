@@ -224,6 +224,7 @@ private fun PatcherScreen(
     var applySelinuxRules by remember { mutableStateOf(true) }
     var verifyChecksums by remember { mutableStateOf(true) }
     var enforceStockMaliProps by remember { mutableStateOf(false) }
+    var gpuSpoof by remember { mutableStateOf(R54Patcher.GpuSpoof.DEFAULT) }
 
     // OC Panel (vendor_boot) state
     var ocInputUri by remember { mutableStateOf<Uri?>(null) }
@@ -252,7 +253,7 @@ private fun PatcherScreen(
     val defaultOutputFilename = when (activePage) {
         DriverPage.MESA -> DEFAULT_MESA_OUTPUT
         DriverPage.R54 -> DEFAULT_R54_OUTPUT
-        DriverPage.OC_PANEL -> buildOcOutputFilename(ocSlotMode, ocSlots)
+        DriverPage.OC_PANEL -> buildOcOutputFilename(ocSlotMode, ocSlots, ocCtx)
         DriverPage.LOGO, DriverPage.DTB -> DEFAULT_MESA_OUTPUT
     }
 
@@ -325,11 +326,15 @@ private fun PatcherScreen(
                 ocSlots[3] = parsed.curFourHz.toString()
                 ocSlots[4] = parsed.curFiveHz.toString()
                 ocBootMode = null
-                ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
+                ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots, parsed)
                 ocLogLines.add("OK: header vendor_boot v4 Advan X1 terdeteksi (${parsed.img.size} byte)")
-                ocLogLines.add("Modul panel: ${RefreshPatcher.KO_NAME} (${parsed.slotMode} slot)")
+                ocLogLines.add(
+                    "Modul panel: ${RefreshPatcher.KO_NAME} (kernel ${parsed.kernelLabel}, " +
+                        "${parsed.koLen} byte, ${parsed.slotMode} slot)",
+                )
                 ocLogLines.add(
                     "Mode saat ini: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz · " +
+                        "Rentang Hz: ${parsed.profile.minHz}–${parsed.profile.maxHz} Hz · " +
                         "Footer AVB: ${if (parsed.hasAvbFooter) "ada" else "tidak ada"}",
                 )
             }.onFailure { err ->
@@ -427,7 +432,7 @@ private fun PatcherScreen(
     }
 
     fun openOcOutputFilePicker() {
-        val suggested = buildOcOutputFilename(ocSlotMode, ocSlots)
+        val suggested = buildOcOutputFilename(ocSlotMode, ocSlots, ocCtx)
         val createDoc = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/octet-stream"
@@ -470,7 +475,7 @@ private fun PatcherScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "com.driver.ax1",
+                        text = "com.mine.AX1",
                         fontFamily = FontFamily.Monospace,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -615,7 +620,7 @@ private fun PatcherScreen(
                                     ocSlots[3] = parsed.curFourHz.toString()
                                     ocSlots[4] = parsed.curFiveHz.toString()
                                     ocBootMode = null
-                                    ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots)
+                                    ocOutputName = buildOcOutputFilename(parsed.slotMode, ocSlots, parsed)
                                     ocOutputUri = null
                                 },
                                 enabled = !busy,
@@ -649,7 +654,7 @@ private fun PatcherScreen(
                                         if (selectedBoot != null && selectedBoot >= modeVal) {
                                             ocBootMode = null
                                         }
-                                        ocOutputName = buildOcOutputFilename(modeVal, ocSlots)
+                                        ocOutputName = buildOcOutputFilename(modeVal, ocSlots, parsed)
                                         ocOutputUri = null
                                     },
                                 )
@@ -709,11 +714,12 @@ private fun PatcherScreen(
                                                 onValueChange = { raw ->
                                                     var clean = raw.filter { it.isDigit() }.take(3)
                                                     val num = clean.toIntOrNull()
-                                                    if (num != null && num > RefreshPatcher.MAX_REFRESH_HZ) {
-                                                        clean = RefreshPatcher.MAX_REFRESH_HZ.toString()
+                                                    val maxHz = RefreshPatcher.maxHzFor(parsed)
+                                                    if (num != null && num > maxHz) {
+                                                        clean = maxHz.toString()
                                                     }
                                                     ocSlots[idx] = clean
-                                                    ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots)
+                                                    ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots, parsed)
                                                     ocOutputUri = null
                                                 },
                                                 singleLine = true,
@@ -755,7 +761,7 @@ private fun PatcherScreen(
                                         for (i in preset.hz.indices) {
                                             ocSlots[i] = preset.hz[i].toString()
                                         }
-                                        ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots)
+                                        ocOutputName = buildOcOutputFilename(ocSlotMode, ocSlots, parsed)
                                         ocOutputUri = null
                                     },
                                     label = {
@@ -824,10 +830,19 @@ private fun PatcherScreen(
                             }
                         }
 
+                        val minHz = RefreshPatcher.minHzFor(parsed)
+                        val maxHz = RefreshPatcher.maxHzFor(parsed)
+                        val extra618Note = if (parsed.isKernel618 && ocSlotMode == 5) {
+                            "Untuk kernel 6.18 mode 5 slot: Slot 3 fisik harus lebih tinggi dari Slot 1 & Slot 2 fisik, " +
+                                "dan Slot 4 tambahan (tertinggi) harus di atas Slot 3 fisik. "
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "Semua angka harus berbeda (${RefreshPatcher.MIN_REFRESH_HZ}–${RefreshPatcher.MAX_REFRESH_HZ} Hz). " +
+                            text = "Semua angka harus berbeda ($minHz–$maxHz Hz · kernel ${parsed.kernelLabel}). " +
                                 "Mode boot dipilih terpisah di atas, jadi Slot 1 boleh diset ke Hz rendah tanpa membuat " +
-                                "animasi boot patah-patah. Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan (overclock). " +
+                                "animasi boot patah-patah. $extra618Note" +
+                                "Di atas ±120 Hz, clock, PLL, dan data rate DSI dinaikkan (overclock). " +
                                 "Simpan backup vendor_boot.img asli.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -837,7 +852,7 @@ private fun PatcherScreen(
                         FileRow(
                             label = "Output vendor_boot.img",
                             value = ocOutputName,
-                            placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots)}",
+                            placeholder = "Otomatis ke Download/${buildOcOutputFilename(ocSlotMode, ocSlots, parsed)}",
                             buttonText = "Save as",
                             enabled = !busy,
                             onClick = { openOcOutputFilePicker() },
@@ -853,10 +868,12 @@ private fun PatcherScreen(
                         ocLogLines.add("Pilih file input vendor_boot.img terlebih dahulu.")
                         return@Button
                     }
+                    val minHz = RefreshPatcher.minHzFor(parsed)
+                    val maxHz = RefreshPatcher.maxHzFor(parsed)
                     val hz = IntArray(ocSlotMode) { i -> ocSlots[i].toIntOrNull() ?: 0 }
-                    if (hz.any { it < RefreshPatcher.MIN_REFRESH_HZ || it > RefreshPatcher.MAX_REFRESH_HZ }) {
+                    if (hz.any { it < minHz || it > maxHz }) {
                         ocLogLines.add(
-                            "FAILED: Semua slot harus bilangan bulat antara ${RefreshPatcher.MIN_REFRESH_HZ}–${RefreshPatcher.MAX_REFRESH_HZ} Hz.",
+                            "FAILED: Semua slot kernel ${parsed.kernelLabel} harus bilangan bulat antara $minHz–$maxHz Hz.",
                         )
                         return@Button
                     }
@@ -866,7 +883,7 @@ private fun PatcherScreen(
                     }
 
                     val targetName = ocOutputName.trim()
-                        .ifBlank { buildOcOutputFilename(ocSlotMode, ocSlots) }
+                        .ifBlank { buildOcOutputFilename(ocSlotMode, ocSlots, parsed) }
                         .replace(Regex("[^a-zA-Z0-9._-]"), "_")
                     val orderedDisplay = when (ocSlotMode) {
                         5 -> listOf(hz[3], hz[0], hz[1], hz[2], hz[4])
@@ -875,7 +892,7 @@ private fun PatcherScreen(
                     }
                     busy = true
                     ocLogLines.clear()
-                    ocLogLines.add("target: Advan X1 panel ICNL9922 (BOE678) · $ocSlotMode slot")
+                    ocLogLines.add("target: Advan X1 panel ICNL9922 (BOE678) · kernel ${parsed.kernelLabel} · $ocSlotMode slot")
                     ocLogLines.add(
                         "mode asli: ${parsed.orderedCurrentHz().joinToString(" / ")} Hz (${parsed.slotMode} slot) " +
                             "-> target: ${orderedDisplay.joinToString(" / ")} Hz ($ocSlotMode slot)",
@@ -908,7 +925,7 @@ private fun PatcherScreen(
                         busy = false
                         result.onSuccess { res ->
                             ocLogLines.add("")
-                            ocLogLines.add("SELESAI — Mode baru: ${res.orderedHz.joinToString(" / ")} Hz")
+                            ocLogLines.add("SELESAI — Mode baru (kernel ${res.kernelLabel}): ${res.orderedHz.joinToString(" / ")} Hz")
                             for (v in res.info) {
                                 val warn = if (v.vfp > 4095) " (peringatan: VFP > 4095)" else ""
                                 ocLogLines.add("  ${v.slotLabel}: ${v.hz} Hz | VFP ${v.vfp} | clock mode ${v.clock} kHz$warn")
@@ -1113,13 +1130,35 @@ private fun PatcherScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Text(
-                            text = "Info Spoof GPU (libGLES_mali.so r56p0)",
+                            text = "Mode Spoof GPU (libGLES_mali.so r56p0)",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            R54Patcher.GpuSpoof.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = gpuSpoof == mode,
+                                    enabled = !busy,
+                                    onClick = { gpuSpoof = mode },
+                                    label = { Text(mode.label, style = MaterialTheme.typography.labelSmall) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
+                                )
+                            }
+                        }
                         Text(
-                            text = "Memakai nama bawaan Mali-G57 MC2 (Default). Offset spoof biner khusus r54p1 tidak aktif pada r56p0-19eac0 agar driver tidak corrupt.",
+                            text = gpuSpoof.desc,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "Hanya mengubah string nama GPU dan metadata header ELF di libGLES_mali.so r56p0-19eac0 (terverifikasi SHA-256).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1394,7 +1433,7 @@ private fun PatcherScreen(
                                         applyEglYuvProps = applyEglYuvProps,
                                         verifyChecksums = verifyChecksums,
                                         enforceStockMaliProps = enforceStockMaliProps,
-                                        gpuSpoof = R54Patcher.GpuSpoof.DEFAULT,
+                                        gpuSpoof = gpuSpoof,
                                         ext4Mode = ext4Mode,
                                     )
                                     R54Patcher(context).run(inUri, targetOutput, opts) { line ->
@@ -1768,7 +1807,7 @@ private fun SettingsDialog(
                         )
                         Text(
                             text = "Partisi /vendor Advan X1 stok bertipe EROFS read-only (0 KB kosong). " +
-                                "APK AX1 DRIVER (com.driver.ax1) mendukung patch file vendor.img berformat EROFS raw maupun ext4 raw — " +
+                                "APK my X1 (com.mine.AX1) mendukung patch file vendor.img berformat EROFS raw maupun ext4 raw — " +
                                 "tidak melakukan flashing otomatis. Selalu simpan backup vendor.img dan " +
                                 "vbmeta.img stok sebelum flashing dengan fastboot.",
                             style = MaterialTheme.typography.bodySmall,
@@ -2009,16 +2048,23 @@ private fun displayName(context: Context, uri: Uri): String {
     }
 }
 
-private fun buildOcOutputFilename(mode: Int, slots: List<String>): String {
+private fun buildOcOutputFilename(
+    mode: Int,
+    slots: List<String>,
+    ctx: RefreshPatcher.VendorBootContext? = null,
+): String {
+    val minHz = RefreshPatcher.minHzFor(ctx)
+    val maxHz = RefreshPatcher.maxHzFor(ctx)
+    val prefix = if (ctx?.isKernel618 == true) "vendor_boot_advanx1_6_18" else "vendor_boot_advanx1"
     val ordered = when (mode) {
         5 -> listOf(slots[3], slots[0], slots[1], slots[2], slots[4])
         4 -> listOf(slots[3], slots[0], slots[1], slots[2])
         else -> listOf(slots[0], slots[1], slots[2])
     }
     val nums = ordered.map { it.toIntOrNull() }
-    return if (nums.all { it != null && it in RefreshPatcher.MIN_REFRESH_HZ..RefreshPatcher.MAX_REFRESH_HZ }) {
-        "vendor_boot_advanx1_${nums.joinToString("-")}hz.img"
+    return if (nums.all { it != null && it in minHz..maxHz }) {
+        "${prefix}_${nums.joinToString("-")}hz.img"
     } else {
-        "vendor_boot_advanx1_oc.img"
+        "${prefix}_oc.img"
     }
 }

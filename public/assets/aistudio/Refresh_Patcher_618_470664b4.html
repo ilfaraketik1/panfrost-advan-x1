@@ -1,0 +1,117 @@
+<!DOCTYPE html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Refresh Patcher 6.18</title>
+<style>:root{color-scheme:light dark}body{font:16px sans-serif;max-width:480px;margin:auto;padding:16px}input,select,button{font:inherit;width:100%;box-sizing:border-box;margin:4px 0;padding:8px}</style>
+<h3>Refresh Patcher 6.18 (Advan X1, ICNL9922)</h3><input type=file id=f><select id=n><option value=3>3 slot</option><option value=4>4 slot</option><option value=5>5 slot</option></select>
+<div id=h></div><button id=go>Patch</button><pre id=log style="white-space:pre-wrap"></pre><script>
+
+//CORE
+const ADV=(()=>{
+const PAGE=4096,BS=8<<20,al=x=>Math.ceil(x/PAGE)*PAGE;
+const u32=(b,o)=>(b[o]|b[o+1]<<8|b[o+2]<<16|b[o+3]<<24)>>>0,u16=(b,o)=>b[o]|b[o+1]<<8;
+const w32=(b,o,v)=>{b[o]=v&255;b[o+1]=v>>>8&255;b[o+2]=v>>>16&255;b[o+3]=v>>>24&255},w16=(b,o,v)=>{b[o]=v&255;b[o+1]=v>>>8&255};
+const MAGIC=[2,0x21,0x4c,0x18],isLz4=(b,o)=>MAGIC.every((m,i)=>b[o+i]===m);
+const D618=[[192208,"200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9","f30301aa01000090210000912c0000940809805288fa00390100009021000091270000940808805288fa00390100009021000091220000940808805288fa003901000090210000911d00009488ee84528822007908ef84528826007908f38452882a00790808805288fa0039a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],[192388,"680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f900000094e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17","60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa00000094e00313aae10314aa00000094a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],[192900,"01030054","1f2003d5"],[217040,"b8","b4"],[217064,"bc","b8"],[217088,"c0","c8"],[217096,"1b010000b90000000000","13010000730000003806"],[217120,"1b010000ba0000000000","15010000730000003806"],[217136,"e0","dc"],[217144,"1b010000bb0000000000","1301000073000000b006"],[217160,"e8","e0"],[217168,"13","15"],[217176,"38","b0"],[217184,"ec","f0"],[217192,"15","13"],[217200,"3806","c005"],[217208,"f0","f4"],[217216,"1b010000b90000000000","1501000073000000c005"],[217232,"fc1a","741b"],[217244,"ba","b9"],[217256,"10","80"],[217268,"bb","ba"],[217280,"18","8c"],[217288,"1301000073000000b006","1b010000bb0000000000"],[217304,"1c","b8"],[217312,"1501000073000000b006","00000000000000000000"],[217328,"20","b8"],[217336,"1b010000b9","0000000000"],[217352,"2c","b8"],[217360,"1b010000ba","0000000000"],[217376,"3c","b8"],[217384,"1b010000bb","0000000000"],[217400,"68","b8"],[217408,"1301000073000000c005","00000000000000000000"],[217424,"6c","b8"],[217432,"1501000073000000c005","00000000000000000000"],[217448,"78","b8"],[217456,"13010000730000003806","00000000000000000000"],[217472,"7c","b8"],[217480,"15010000730000003806","00000000000000000000"],[217496,"88","b8"],[217504,"1301000073000000b006","00000000000000000000"],[217520,"8c","b8"],[217528,"1501000073000000b006","00000000000000000000"],[217544,"94","b8"],[217552,"1b010000bc","0000000000"],[217568,"9c","b8"],[217576,"1301000073000000dd08","00000000000000000000"],[217592,"a0","b8"],[217600,"1501000073000000dd08","00000000000000000000"],[217616,"b0","b8"],[217624,"1b010000aa","0000000000"]],V618=[192284, 192292, 192300];let OD=null;
+let NEW=false,MODE=[0x30698,0x30710,0x30788],EXT=[0x3570,0x12408,0x211c0],CMP=[0x1940,0x1950,0x1960];
+let KONAME='panel-fhdp-icnl9922-dsi-vdo-boe678-120hz.ko',KOLEN=237904;
+const OLD=[MODE,EXT,CMP,KOLEN],K618=[[0x2d0d0,0x2d148,0x2d1c0],[0x250,0xf008,0x1ddc0],[0x2f180,0x2f178,0x2f170],230032];
+function lz4Dec(src,s,e,out,o){let i=s;while(i<e){const t=src[i++];let l=t>>4;if(l===15){let b;do{b=src[i++];l+=b}while(b===255)}
+out.set(src.subarray(i,i+l),o);i+=l;o+=l;if(i>=e)break;const off=src[i]|src[i+1]<<8;i+=2;let m=t&15;
+if(m===15){let b;do{b=src[i++];m+=b}while(b===255)}m+=4;let p=o-off;for(let k=0;k<m;k++)out[o++]=out[p++]}return o}
+function lz4Enc(src){const n=src.length,out=new Uint8Array(n+(n/255|0)+64);let op=0,anchor=0,i=0;const ht=new Int32Array(1<<16).fill(-1);
+const emit=(ls,le,off,ml)=>{const ll=le-ls;let tk=Math.min(ll,15)<<4;if(ml)tk|=Math.min(ml-4,15);out[op++]=tk;
+if(ll>=15){let r=ll-15;while(r>=255){out[op++]=255;r-=255}out[op++]=r}out.set(src.subarray(ls,le),op);op+=ll;
+if(ml){out[op++]=off&255;out[op++]=off>>8;if(ml-4>=15){let r=ml-19;while(r>=255){out[op++]=255;r-=255}out[op++]=r}}};
+while(i<n-12){const v=src[i]|src[i+1]<<8|src[i+2]<<16|src[i+3]<<24,h=Math.imul(v,2654435761)>>>16,r=ht[h];ht[h]=i;
+if(r>=0&&i-r<=65535&&(src[r]|src[r+1]<<8|src[r+2]<<16|src[r+3]<<24)===v){let m=4;const mx=n-5-i;while(m<mx&&src[r+m]===src[i+m])m++;
+emit(anchor,i,i-r,m);i+=m;anchor=i}else i++}emit(anchor,n,0,0);return out.slice(0,op)}
+const STOCK_CLOCK=[336920,337053,336122],STOCK_RATE=852,eb=s=>EXT[s]-0x68;
+function readSlot(ko,s){const m=MODE[s],clock=u32(ko,m),hd=u16(ko,m+4),ht=u16(ko,m+10),vd=u16(ko,m+14),vss=u16(ko,m+16),vse=u16(ko,m+18),vt=u16(ko,m+20);
+if(hd!==1080||ht!==1108||vd!==2460)throw'Modul panel tidak dikenal (timing mode tidak cocok)';
+const w=u32(ko,CMP[s]);if((w&~(0xfff<<10))>>>0!==0x7100001f)throw'Modul panel tidak dikenal (kode pembanding beda)';
+const hz=Math.round(clock*1000/(ht*vt));if(hz!==((w>>>10)&0xfff))throw'Slot '+(s+1)+' tidak konsisten';
+const q=eb(s),pll=u32(ko,q+4),dr=u32(ko,q+8),dyn=u32(ko,q+92);
+if(u32(ko,EXT[s])!==vss-vd||dr!==dyn||Math.abs(pll*2-dr)>1)throw'Slot '+(s+1)+': ext_params tidak cocok';return{hz,clock,ht,vd,vss,vse,vt}}
+function setSlot(ko,s,hz,f,c){const vbp=c.vt-c.vse,vsa=c.vse-c.vss,q=eb(s),vmin=c.vd+vsa+vbp+32;
+let clock=Math.round(STOCK_CLOCK[s]*f),vt=Math.round(clock*1000/(c.ht*hz));
+if(vt<vmin){vt=vmin;clock=Math.round(c.ht*vt*hz/1000)}
+if(vt>65535){vt=65535;clock=Math.round(c.ht*vt*hz/1000)}
+const dr=Math.round(STOCK_RATE*f),vse=vt-vbp,vss=vse-vsa,vfp=vss-c.vd;
+if(vt>65535)throw'Slot '+(s+1)+': '+hz+' Hz terlalu rendah untuk data rate ini (vtotal '+vt+' > 65535)';
+w32(ko,MODE[s],clock);w16(ko,MODE[s]+16,vss);w16(ko,MODE[s]+18,vse);w16(ko,MODE[s]+20,vt);w32(ko,EXT[s],vfp);
+w32(ko,q+4,Math.round(dr/2));w32(ko,q+8,dr);w32(ko,q+92,dr);w32(ko,CMP[s],(0x7100001f|hz<<10)>>>0);return{hz,vfp,clock,dr}}
+function analyze(buf){const img=new Uint8Array(buf);if(String.fromCharCode(...img.subarray(0,8))!=='VNDRBOOT')throw'Bukan image vendor_boot';
+const ver=u32(img,8);if(ver!==4)throw'Hanya header v4 yang didukung (ini v'+ver+')';
+const rsz=u32(img,24),dtbsz=u32(img,2100),tsz=u32(img,2112),en=u32(img,2116),es=u32(img,2120),bsz=u32(img,2124);
+const tOff=PAGE+al(rsz)+al(dtbsz),ents=[];for(let i=0;i<en;i++){const o=tOff+i*es;ents.push({size:u32(img,o),off:u32(img,o+4)})}
+for(let ei=0;ei<en;ei++){const e=ents[ei],fo=PAGE+e.off;if(!isLz4(img,fo))continue;
+const blocks=[];let p=fo+4;while(p+4<=fo+e.size){const sz=u32(img,p);blocks.push([p+4,sz]);p+=4+sz}
+const big=new Uint8Array(blocks.length*BS),lens=[];blocks.forEach(([s,sz],i)=>{lens.push(lz4Dec(img,s,s+sz,big,i*BS)-i*BS)});
+let pos=0,koOff=-1;const dec=new TextDecoder();
+while(pos+110<big.length&&dec.decode(big.subarray(pos,pos+6))==='070701'){const h=k=>parseInt(dec.decode(big.subarray(pos+6+8*k,pos+14+8*k)),16),fsz=h(6),nsz=h(11);
+const name=dec.decode(big.subarray(pos+110,pos+109+nsz)),p2=(pos+110+nsz+3)&~3;if(name.endsWith(KONAME)){koOff=p2;NEW=fsz===K618[3];[MODE,EXT,CMP,KOLEN]=NEW?K618:OLD;OD=OD||[DIFF,VT4];[DIFF,VT4]=NEW?[D618,V618]:OD;if(fsz!==KOLEN)throw'Ukuran modul beda dari yang dikenal';break}
+if(name==='TRAILER!!!')break;pos=(p2+fsz+3)&~3}
+if(koOff<0)continue;const ko=big.slice(koOff,koOff+KOLEN);return{img,rsz,dtbsz,tsz,en,es,bsz,tOff,ents,ei,blocks,big,lens,koOff,ko,cur:[0,1,2].map(s=>readSlot(ko,s).hz)}}
+throw'Modul panel tidak ditemukan di image ini'}
+let DIFF=[[6504,"20","0f"],[6506,"8052","0014"],[12692,"200040f9f30301aa","f30301aa600240f9"],[12712,"2005","8007"],[12728,"e00313aae1","88fa0039e0"],[12734,"14","13"],[12736,"88fa0039","e10314aa"],[12760,"2004","0006"],[12772,"15","08"],[12776,"e00313aae1","88fa0039e0"],[12782,"14","13"],[12784,"95fa0039","e10314aa"],[12808,"2003","8004"],[12820,"e00313aae10314aa95fa003900000094a80880d2a813c0f260","0808805288fa0039e00313aae10314aa00000094600240f901"],[12846,"80526862","00902100"],[12851,"f9f44f42a9f50b40f9fd7bc3a85e8e5ff8bf2303d5c0035fd6680240f9000000900000","9100000094000300b4f40300aa88ee84528822007908ef84528826007908f38452882a"],[12887,"9108","7900"],[12891,"14680240f90000","940808805288fa"],[12899,"900000009104000014680240f90000009000000091130d40f90000","39e00313aae10314aa00000094a80880d2a813c0f2800080526862"],[12927,"9401000090e403002a210000910287805283338152e0","f9f44f42a9f50b40f9fd7bc3a85e8e5ff8bf2303d5c0"],[12950,"13aa0000009460018012e5ffff17","5fd660018012f9ffff171f2003d5"],[223096,"20","24"],[223120,"50","2c"],[223144,"54","30"],[223168,"60","34"],[223176,"13","1b"],[223180,"c5","f2"],[223184,"f007","0000"],[223192,"64","58"],[223200,"15","1b"],[223204,"c5","f5"],[223208,"f007","0000"],[223216,"70","6c"],[223224,"13","1b"],[223228,"c5","f6"],[223232,"6808","0000"],[223248,"1501","0000"],[223252,"c5","00"],[223256,"6808","0000"],[223272,"1b01","0000"],[223276,"f4","00"],[223296,"1301","0000"],[223300,"c5","00"],[223304,"b2","00"],[223320,"1501","0000"],[223324,"c5","00"],[223328,"b2","00"],[223344,"1b01","0000"],[223348,"f3","00"]];let VT4=[12864, 12872, 12880];
+const hx=h=>h.match(/../g).map(x=>parseInt(x,16));
+function is4(ko){if(is5(ko))return false;const skip=VT4.flatMap(o=>[o,o+1,o+2,o+3]);let a=true,b=true;
+for(const[p,x,y]of DIFF){const X=hx(x),Y=hx(y);X.forEach((v,k)=>{if(skip.includes(p+k))return;if(ko[p+k]!==v)a=false;if(ko[p+k]!==Y[k])b=false})}
+if(b)return true;if(a)return false;throw'Modul panel tidak dikenal (kode beda)'}
+function to4(ko){un5(ko);if(!is4(ko))for(const[p,,y]of DIFF)ko.set(hx(y),p);return ko}
+function to3(ko){un5(ko);if(is4(ko))for(const[p,x]of DIFF)ko.set(hx(x),p);return ko}
+function hz4(ko){if(!is4(ko))return 30;return Math.round(u32(ko,MODE[0])*1000/(1108*((u32(ko,VT4[2])>>>5)&0xffff)))}
+const DIFF5=[[6500,"c0","ca"],[6504,"20","0f"],[6506,"8052","0014"],[12692,"200040f9f30301aa01","f30301aa0100009021"],[12703,"9021","912f"],[12707,"91000000942005","940809805288fa"],[12715,"b4f403","390100"],[12719,"aa00","9021"],[12723,"9408098052e00313aae10314aa88fa","912a0000940808805288fa00390100"],[12739,"3900","9021"],[12743,"94600240f9010000902100","91250000940808805288fa"],[12755,"9100","3901"],[12759,"942004","902100"],[12763,"b4f403","912000"],[12767,"aa0000009415088052e00313aae10314aa95fa00390000","940875825288220079887582528826007988798252882a"],[12791,"94600240f90100","790808805288fa"],[12799,"9021","3901"],[12803,"9100","9021"],[12807,"942003","911500"],[12811,"b4f40300aa0000","94883781528822"],[12819,"94e00313aae10314aa95fa00390000","790838815288260079083c8152882a"],[12835,"94a8","7908"],[12839,"d2a813c0f26000","5288fa0039a808"],[12847,"52686200f9f44f42a9f50b40","d2a813c0f2a0008052686200"],[12860,"fd7bc3a85e8e5ff8bf2303d5c003","f44f42a9f50b40f9fd7bc3a85e8e"],[12875,"d6680240f9000000900000009108000014680240f900000090","f8bf2303d5c0035fd660018012f9ffff17f5031eaa600240f9"],[12903,"9104000014680240f9","9460ffffb4f40300aa"],[12915,"9000000091130d40f9","94e00313aae10314aa"],[12928,"01000090e403002a210000910287805283338152e00313aa0000009460018012e5ffff17","a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],[222760,"9c","98"],[222784,"a0","9c"],[222808,"a4","ac"],[222816,"1b","13"],[222820,"f2","c5"],[222824,"0000","f007"],[222840,"1b","15"],[222844,"f5","c5"],[222848,"0000","f007"],[222856,"c4","c0"],[222864,"1b","13"],[222868,"f6","c5"],[222872,"0000","6808"],[222880,"cc","c4"],[222888,"13","15"],[222896,"f007","6808"],[222904,"d0","d4"],[222912,"15","13"],[222920,"f0","78"],[222928,"d4","d8"],[222936,"1b","15"],[222940,"f2","c5"],[222944,"0000","7807"],[222952,"e021","0022"],[222960,"1b","13"],[222964,"f5","c5"],[222968,"0000","6808"],[222976,"f421","0422"],[222984,"1b","15"],[222988,"f6","c5"],[222992,"0000","6808"],[223000,"fc21","6422"],[223008,"13","1b"],[223012,"c5","f2"],[223016,"6808","0000"],[223024,"00","70"],[223032,"15","1b"],[223036,"c5","f5"],[223040,"6808","0000"],[223048,"04","7c"],[223060,"f2","f6"],[223080,"1b01","0000"],[223084,"f5","00"],[223104,"1b01","0000"],[223108,"f6","00"],[223128,"1301","0000"],[223132,"c5","00"],[223136,"7807","0000"],[223152,"1501","0000"],[223156,"c5","00"],[223160,"7807","0000"],[223176,"1301","0000"],[223180,"c5","00"],[223184,"f007","0000"],[223200,"1501","0000"],[223204,"c5","00"],[223208,"f007","0000"],[223224,"1301","0000"],[223228,"c5","00"],[223232,"6808","0000"],[223248,"1501","0000"],[223252,"c5","00"],[223256,"6808","0000"],[223272,"1b01","0000"],[223276,"f4","00"],[223296,"1301","0000"],[223300,"c5","00"],[223304,"b2","00"],[223320,"1501","0000"],[223324,"c5","00"],[223328,"b2","00"],[223344,"1b01","0000"],[223348,"f3","00"]],V5={"30": [12768, 12776, 12784], "144": [12812, 12820, 12828]};
+function is5(ko){if(NEW)return false;const x=h=>h.match(/../g).map(v=>parseInt(v,16)),skip=new Set(Object.values(V5).flat().flatMap(o=>[o,o+1,o+2,o+3]));
+return DIFF5.every(([p,,y])=>x(y).every((v,k)=>skip.has(p+k)||ko[p+k]===v))}
+function un5(ko){if(is5(ko))for(const[p,a]of DIFF5)ko.set(hx(a),p);return ko}
+function hz5(ko,k,s){return Math.round(u32(ko,MODE[s])*1000/(1108*((u32(ko,V5[k][2])>>>5)&0xffff)))}
+function patch5(src,hz){const ko=src.slice();un5(ko);if(is4(ko))for(const[p,a]of DIFF)ko.set(hx(a),p);for(const[p,,y]of DIFF5)ko.set(hx(y),p);
+const cs=MODE.map((m,x)=>readSlot(ko,x)),T=[0,1,2,0,2];let f=1;
+hz.forEach((h,i)=>{const c=cs[T[i]],need=c.ht*(c.vd+c.vt-c.vse+c.vse-c.vss+32)*h/(STOCK_CLOCK[T[i]]*1000);if(need>1.0005&&need>f)f=need});
+const info=[];for(let x=0;x<3;x++)info[x]=setSlot(ko,x,hz[x],f,cs[x]);
+const extra=(key,i)=>{const s=T[i],c=cs[s],h=hz[i],clock=u32(ko,MODE[s]),vbp=c.vt-c.vse,vsa=c.vse-c.vss,vt=Math.round(clock*1000/(c.ht*h)),vse=vt-vbp,vss=vse-vsa;
+if(vss-c.vd<32||vt>65535)throw h+' Hz di luar batas timing';[vss,vse,vt].forEach((v,k)=>w32(ko,V5[key][k],(0x52800008|v<<5)>>>0));info[i]={hz:h,vfp:vss-c.vd,clock,dr:u32(ko,EXT[s]===undefined?0:eb(s)+8)}};
+extra('30',3);extra('144',4);
+return{ko,info,f}}
+function patch(ctx,hz,log){const{img,big,lens,blocks,ents,ei}=ctx;let ko,info,f;({ko,info,f}=build(ctx.ko,hz));
+const d=[];for(let i=0;i<KOLEN;i++)if(ko[i]!==ctx.ko[i])d.push(i);if(!d.length)throw'Tidak ada yang berubah';
+big.set(ko,ctx.koOff);const t0=Math.floor((ctx.koOff+d[0])/BS),t1=Math.floor((ctx.koOff+d[d.length-1])/BS),parts=[];
+blocks.forEach(([s,sz],i)=>{if(i>=t0&&i<=t1){const raw=big.subarray(i*BS,i*BS+lens[i]),c=lz4Enc(raw),chk=new Uint8Array(BS);
+if(lz4Dec(c,0,c.length,chk,0)!==raw.length||chk.subarray(0,raw.length).some((v,k)=>v!==raw[k]))throw'Verifikasi kompresi gagal';
+log('Blok '+i+': '+sz+' → '+c.length+' byte');parts.push(c)}else parts.push(img.subarray(s,s+sz))});
+const frag=new Uint8Array(4+parts.reduce((a,b)=>a+4+b.length,0));frag.set(MAGIC,0);let o=4;parts.forEach(b=>{w32(frag,o,b.length);frag.set(b,o+4);o+=4+b.length});
+const delta=frag.length-ents[ei].size,newR=ctx.rsz+delta,pf=PAGE+ents[ei].off,out=new Uint8Array(img.length);
+out.set(img.subarray(0,PAGE));w32(out,24,newR);out.set(img.subarray(PAGE,pf),PAGE);out.set(frag,pf);
+const after=ents[ei].off+ents[ei].size;out.set(img.subarray(PAGE+after,PAGE+ctx.rsz),PAGE+after+delta);
+const dtbO=PAGE+al(ctx.rsz),nDtb=PAGE+al(newR);out.set(img.subarray(dtbO,dtbO+ctx.dtbsz),nDtb);
+const oT=ctx.tOff,nT=nDtb+al(ctx.dtbsz);const tab=img.slice(oT,oT+ctx.tsz);
+for(let i=0;i<ctx.en;i++){const q=i*ctx.es;if(i===ei)w32(tab,q,frag.length);else if(ents[i].off>=after)w32(tab,q+4,ents[i].off+delta)}
+out.set(tab,nT);if(ctx.bsz){const oB=oT+al(ctx.tsz);out.set(img.subarray(oB,oB+ctx.bsz),nT+al(ctx.tsz))}
+const foot=String.fromCharCode(...img.subarray(img.length-64,img.length-60))==='AVBf';
+const end=nT+al(ctx.tsz)+(ctx.bsz?al(ctx.bsz):0);if(end>img.length-(foot?PAGE:0))throw'Image hasil tidak muat di ukuran partisi';
+if(foot){const ft=img.length-64,be=o=>new DataView(img.buffer,img.byteOffset).getUint32(o+4),vo=be(ft+20),vs=be(ft+28);
+if(end+vs>img.length-PAGE)throw'Image hasil tidak muat (vbmeta)';out.set(img.subarray(img.length-PAGE),img.length-PAGE);out.set(img.subarray(vo,vo+vs),end);
+const dv=new DataView(out.buffer);dv.setUint32(ft+16,end);dv.setUint32(ft+24,end)}
+log('Ukuran image tetap '+out.length+' byte (footer AVB '+(foot?'dipertahankan':'tidak ada')+')');return{out,info,f,hz}}
+const E5=[[192208,"200040f9f30301aa010000902100009100000094000500b4f40300aa0000009408098052e00313aae10314aa88fa003900000094600240f9010000902100009100000094000400b4f40300aa0000009415088052e00313aae10314aa95fa003900000094600240f9010000902100009100000094000300b4f40300aa00000094e00313aae10314aa95fa003900000094a80880d220008052c813c0f2686a00f9","f30301aa01000090210000912c0000940809805288fa003901000090210000912700009401000090210000912400009401000090210000912100009488ee84528822007908ef84528826007908f38452882a007901000090210000911800009488378152882200790838815288260079083c8152882a0079a80880d220008052c813c0f2686a00f91f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],[192388,"680240f9000000900000009108000014680240f9000000900000009104000014680240f90000009000000091130540f9","60018012faffff17f5031eaa600240f90000009460ffffb4f40300aa000000940808805288fa0039e00313aae10314aa"],[192440,"e403002a0100009021000091e00313aa02878052833381520000009460018012e6ffff17","a0025fd61f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d51f2003d5"],[192884,"00","0a"],[192900,"01030054","1f2003d5"],[217040,"b8","b4"],[217064,"bc","b8"],[217088,"c0","c8"],[217096,"1b010000b90000000000","13010000730000003806"],[217120,"1b010000ba0000000000","15010000730000003806"],[217136,"e0","d4"],[217144,"1b010000bb0000000000","1301000073000000b006"],[217160,"e8","d8"],[217168,"13","15"],[217176,"38","b0"],[217184,"ec","e0"],[217192,"15","13"],[217200,"3806","c005"],[217208,"f0","e4"],[217216,"1b010000b90000000000","1501000073000000c005"],[217232,"fc1a","041b"],[217240,"1b010000ba0000000000","1301000073000000b006"],[217256,"10","08"],[217264,"1b010000bb0000000000","1501000073000000b006"],[217280,"18","74"],[217288,"1301000073000000b006","1b010000b90000000000"],[217304,"1c","80"],[217312,"1501000073000000b006","1b010000ba0000000000"],[217328,"20","94"],[217340,"b9","bb"],[217352,"2c","b8"],[217360,"1b010000ba","0000000000"],[217376,"3c","b8"],[217384,"1b010000bb","0000000000"],[217400,"68","b8"],[217408,"1301000073000000c005","00000000000000000000"],[217424,"6c","b8"],[217432,"1501000073000000c005","00000000000000000000"],[217448,"78","b8"],[217456,"13010000730000003806","00000000000000000000"],[217472,"7c","b8"],[217480,"15010000730000003806","00000000000000000000"],[217496,"88","b8"],[217504,"1301000073000000b006","00000000000000000000"],[217520,"8c","b8"],[217528,"1501000073000000b006","00000000000000000000"],[217544,"94","b8"],[217552,"1b010000bc","0000000000"],[217568,"9c","b8"],[217576,"1301000073000000dd08","00000000000000000000"],[217592,"a0","b8"],[217600,"1501000073000000dd08","00000000000000000000"],[217616,"b0","b8"],[217624,"1b010000aa","0000000000"]],V5N={"30":[192268,192276,192284],"144":[192304,192312,192320]};
+function has(ko,d,skip){return d.every(([p,,y])=>{for(let i=0;i<y.length/2;i++){const a=p+i;if(!skip.some(v=>a>=v&&a<v+4)&&ko[a]!==parseInt(y.substr(2*i,2),16))return false}return true})}
+function state(ko){return has(ko,E5,[...V5N['30'],...V5N['144']])?5:has(ko,D618,V618)?4:3}
+function build(src,hz){const ko=src.slice(),n=hz.length,st=state(ko);
+if(n<3||n>5)throw'Hanya 3, 4, atau 5 slot';
+if(st>3)for(const[p,x]of(st===5?E5:D618))ko.set(hx(x),p);
+if(n===5&&!(hz[2]>hz[0]&&hz[2]>hz[1]&&hz[4]>hz[2]))throw'5 slot: slot 3 harus di atas slot 1-2, slot 5 di atas slot 3';
+if(n>3)for(const[p,,y]of(n===5?E5:D618))ko.set(hx(y),p);
+const cs=[0,1,2].map(x=>readSlot(ko,x)),T=[0,1,2,0,2];let f=1;
+hz.forEach((h,i)=>{if(!(h>=1&&h<=240))throw'Hz harus 1-240';const c=cs[T[i]],need=c.ht*(c.vd+c.vt-c.vse+c.vse-c.vss+32)*h/(STOCK_CLOCK[T[i]]*1000);if(need>1.0005&&need>f)f=need});
+const info=[0,1,2].map(x=>setSlot(ko,x,hz[x],f,cs[x]));
+const V=n===5?[V5N['30'],V5N['144']]:[V618];
+for(let i=3;i<n;i++){const c=cs[T[i]],clock=u32(ko,MODE[T[i]]),vt=Math.round(clock*1000/(c.ht*hz[i])),vse=vt-(c.vt-c.vse),vss=vse-(c.vse-c.vss);
+if(vss-c.vd<32||vt>65535)throw hz[i]+' Hz di luar batas timing';[vss,vse,vt].forEach((v,k)=>w32(ko,V[i-3][k],(0x52800008|v<<5)>>>0));info.push({hz:hz[i],vfp:vss-c.vd,clock,dr:info[T[i]].dr})}
+return{ko,info,f}}
+return{state,analyze,patch,is4,hz4,is5,hz5}})();
+
+let ctx;const $=i=>document.getElementById(i),L=t=>$('log').textContent+=t+'\n',N=['Slot 1 (boot)','Slot 2','Slot 3','Slot 4 (rendah)','Slot 5 (tertinggi)'];
+$('h').innerHTML=[60,90,120,30,144].map((v,i)=>'<label>'+N[i]+'<input type=number value='+v+'></label>').join('');
+const show=()=>[...$('h').children].forEach((e,i)=>e.hidden=i>=+$('n').value);$('n').onchange=show;show();
+$('f').onchange=async e=>{ctx=null;$('log').textContent='';try{ctx=ADV.analyze(await e.target.files[0].arrayBuffer());L('Terbaca: '+ADV.state(ctx.ko)+' slot, dasar '+ctx.cur.join('/')+' Hz')}catch(x){L('Gagal: '+(x.message||x))}};
+$('go').onclick=()=>{try{if(!ctx)throw'Pilih vendor_boot dulu';const hz=[...$('h').querySelectorAll('input')].slice(0,+$('n').value).map(e=>+e.value);const r=ADV.patch(ctx,hz,L);r.info.forEach(i=>L(i.hz+' Hz, vfp '+i.vfp+', data rate '+i.dr));const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.out]));a.download='vendor_boot_6_18_'+hz.join('-')+'hz.img';a.click()}catch(x){L('Gagal: '+(x.message||x))}};
+</script>

@@ -92,8 +92,48 @@ export const R54_GPU_SPOOFS = ["default", "g720", "g925"] as const;
 export type R54GpuSpoof = (typeof R54_GPU_SPOOFS)[number];
 
 const MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so";
-// Spoof offsets previously targeted r54p1 (51,382,617 B) and are incompatible with r56p0-19eac0 (52,034,337 B).
-const MALI_R54P1_DRIVER_EXPECTED_SIZE = 51382617;
+// Exact size of Mali r56p0-19eac0 (vc31) libGLES_mali.so.
+const MALI_R56P0_DRIVER_EXPECTED_SIZE = 52034337;
+
+interface GpuSpoofPatch {
+  offset: number;
+  expectedHex: string;
+  replacementHex: string;
+}
+
+// Verified byte-for-byte against libGLES_mali_r56_g720.zip and libGLES_mali_r56_g925.zip.
+const R56_GPU_SPOOF_PATCHES: Record<Exclude<R54GpuSpoof, "default">, GpuSpoofPatch[]> = {
+  g720: [
+    { offset: 0x98, expectedHex: "9c", replacementHex: "ae" },
+    { offset: 0xa0, expectedHex: "9c", replacementHex: "ae" },
+    {
+      offset: 0x8d1da0,
+      expectedHex: "00000000000000000000000000",
+      replacementHex: "4d616c692d47373230204d4338",
+    },
+    { offset: 0x1f42678, expectedHex: "020f", replacementHex: "624c" },
+    { offset: 0x1f4267b, expectedHex: "b0", replacementHex: "f0" },
+    { offset: 0x1f4267d, expectedHex: "200b", replacementHex: "8036" },
+  ],
+  g925: [
+    { offset: 0x98, expectedHex: "9c", replacementHex: "bb" },
+    { offset: 0xa0, expectedHex: "9c", replacementHex: "bb" },
+    {
+      offset: 0x8d1da0,
+      expectedHex: "0000000000000000000000000000000000000000000000000000",
+      replacementHex: "4d616c692d473932352d496d6d6f7274616c6973204d43313220",
+    },
+    { offset: 0x1f42678, expectedHex: "020f", replacementHex: "624c" },
+    { offset: 0x1f4267b, expectedHex: "b0", replacementHex: "f0" },
+    { offset: 0x1f4267d, expectedHex: "200b", replacementHex: "8036" },
+  ],
+};
+
+const R56_GPU_SPOOF_LABELS: Record<R54GpuSpoof, string> = {
+  default: "Mali-G57 MC2 (Default)",
+  g720: "Mali-G720 MC8",
+  g925: "Mali-G925-Immortalis MC12",
+};
 
 function fileModeForRel(relPath: string): string {
   return relPath.startsWith("bin/") ? "0755" : "0644";
@@ -198,12 +238,35 @@ async function applyGpuSpoof(
 ): Promise<void> {
   if (spoof === "default") return;
   const st = await fsp.stat(targetPath);
-  if (st.size !== MALI_R54P1_DRIVER_EXPECTED_SIZE) {
+  if (st.size !== MALI_R56P0_DRIVER_EXPECTED_SIZE) {
     throw new PatchError(
-      `Spoof GPU biner (${spoof.toUpperCase()}) hanya tersedia untuk r54p1 (${MALI_R54P1_DRIVER_EXPECTED_SIZE.toLocaleString()} byte) dan tidak kompatibel dengan Mali r56p0-19eac0 (${st.size.toLocaleString()} byte). Gunakan Mali-G57 MC2 (Default).`,
+      `Ukuran libGLES_mali.so tidak sesuai untuk spoof r56p0 (${st.size.toLocaleString()} vs ${MALI_R56P0_DRIVER_EXPECTED_SIZE.toLocaleString()} byte).`,
     );
   }
-  log("  spoof skipped: r56p0-19eac0 uses default Mali-G57 MC2");
+  const patches = R56_GPU_SPOOF_PATCHES[spoof];
+  const fh = await fsp.open(targetPath, "r+");
+  try {
+    for (const patch of patches) {
+      const expected = Buffer.from(patch.expectedHex, "hex");
+      const actual = Buffer.alloc(expected.length);
+      const { bytesRead } = await fh.read(actual, 0, expected.length, patch.offset);
+      if (bytesRead !== expected.length || !actual.equals(expected)) {
+        throw new PatchError(
+          `Offset spoof ${spoof.toUpperCase()} (0x${patch.offset.toString(16)}) tidak cocok dengan biner r56p0-19eac0.`,
+        );
+      }
+    }
+    for (const patch of patches) {
+      const repl = Buffer.from(patch.replacementHex, "hex");
+      await fh.write(repl, 0, repl.length, patch.offset);
+    }
+  } finally {
+    await fh.close();
+  }
+  const digest = await sha256File(targetPath);
+  log(
+    `  spoof GPU: ${R56_GPU_SPOOF_LABELS[spoof]} (${patches.length} patch, sha256 ${digest.slice(0, 12)}...)`,
+  );
 }
 
 async function appendFileContextsRules(

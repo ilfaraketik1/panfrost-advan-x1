@@ -1,10 +1,10 @@
-# AX1 DRIVER (`com.driver.ax1`)
+# my X1 (`com.mine.AX1`)
 
 Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** serba-lengkap untuk memodifikasi image partisi **Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan **5 alat terintegrasi** dalam satu aplikasi:
 
 1. **Mesa Panfrost & PanVK (`#mesa`)** — menyisipkan 5 library Mesa OpenGL ES & Vulkan dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1) (`advan-x1-latest`) ke `vendor.img`.
 2. **Mali-G57 r56p0 Patcher (`#r54`)** — upgrade stack grafis Mali `r38p1 → r56p0-19eac0` **vc31** (donor `Samsung SM-A076B`: **26 file** — 22 baru + 4 diubah — **+ 5 symlink**, 2 properti platform Mali + 12 YUV bucket EGL + 8 properti GPU profiler, aturan SELinux `file_contexts.add` & `sepolicy.rule`) dari [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload) (`r56p0-latest`).
-3. **OC Panel (Hz) (`#refresh`)** — patch refresh rate panel ICNL9922 (BOE678) pada `vendor_boot.img` v4 (mode 3/4/5 slot, 5–165 Hz).
+3. **OC Panel (Hz) (`#refresh`)** — patch refresh rate panel ICNL9922 (BOE678) pada `vendor_boot.img` v4 dengan deteksi otomatis **kernel 5.10** (5–165 Hz) & **6.18** (1–240 Hz), mode 3/4/5 slot.
 4. **Boot Logo Editor (`#logo`)** — inspect, ganti gambar, ekspor PNG, dan rebuild `logo.img` MediaTek (magic `0x58881688`), diintegrasikan dari [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo).
 5. **DTB Editor (`#dtb`)** — edit topologi cluster CPU, slot CSRAM, kapasitas EAS, dan DTS pada `vendor_boot.img` v3/v4 MT6789, diintegrasikan dari [`Anomali1304/DTB_Editor`](https://github.com/Anomali1304/DTB_Editor).
 
@@ -12,9 +12,9 @@ Tool ini **tidak** mem-flash otomatis ke perangkat — seluruh hasil patch diund
 
 ## Unduhan APK
 
-Build terbaru **AX1 DRIVER** (`com.driver.ax1`, `arm64-v8a`) dipublikasikan ke **GitHub Releases** melalui workflow publikasi terpisah:
+Build terbaru **my X1** (`com.mine.AX1`, `arm64-v8a`) dipublikasikan ke **GitHub Releases** melalui workflow publikasi terpisah:
 
-- **Download APK**: [`AX1-DRIVER.apk`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/AX1-DRIVER.apk)
+- **Download APK**: [`my-X1.apk`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/my-X1.apk)
 - **Checksum SHA-256**: [`SHA256SUMS.txt`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/SHA256SUMS.txt)
 - **Halaman Releases**: [`github.com/ilfaraketik1/panfrost-advan-x1/releases/latest`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest)
 
@@ -70,7 +70,7 @@ Diambil dari rilis [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik
 - **Symlink (5)**: `lib64/hw/android.hardware.graphics.mapper@4.0-impl-mediatek.so`, `lib64/hw/mt6789/android.hardware.graphics.allocator-V2-mediatek.so`, `lib64/hw/mt6789/mapper.mediatek.so`, `lib64/hw/vulkan.mali.so`, `lib64/libmtk_mali_user.so`.
 - **Properti sistem (`system.prop` / `egl-yuv-buckets.prop`)**: 2 properti platform Mali + 12 YUV bucket EGL (24 properti `ro.vendor.arm.egl.configs.*`) + 8 properti GPU profiler (`graphics.gpu.profiler.*`) = **34 properti**.
 - **SELinux (`file_contexts.add` + `sepolicy.rule`)**: menambahkan aturan `u:object_r:same_process_hal_file:s0` (`lib64/`), `u:object_r:hal_graphics_allocator_default_exec:s0` (`bin/hw/`), dan `u:object_r:vendor_configs_file:s0` (`etc/`).
-- **Kompatibilitas GPU spoof**: memakai nama bawaan **Mali-G57 MC2 (Default)**. Offset spoof biner khusus `r54p1` tidak aktif pada `r56p0-19eac0` agar driver tidak corrupt.
+- **Mode Spoof GPU (`libGLES_mali.so` r56p0)**: mendukung 3 mode — **Mali-G57 MC2 (Default)**, **Mali-G720 MC8** (`g720`), dan **Mali-G925-Immortalis MC12** (`g925`) — melalui patch biner in-place terverifikasi SHA-256 (hanya mengubah string nama GPU dan metadata header ELF).
 
 Opsi patch tambahan r56p0:
 - Tambahkan 34 properti platform Mali, 12 YUV bucket EGL & GPU profiler ke `vendor/build.prop`
@@ -81,6 +81,7 @@ Opsi patch tambahan r56p0:
 ### 3. OC Panel (Hz) (`#refresh`)
 
 Patch refresh rate panel **ICNL9922 (BOE678)** langsung di dalam `vendor_boot.img` v4 (baik di browser maupun di Android APK):
+- Deteksi otomatis **kernel 5.10** (`237904` byte, 5–165 Hz) dan **kernel 6.18** (`230032` byte, 1–240 Hz).
 - Mendukung mode **3, 4, atau 5 slot** dengan preset siap pakai (termasuk `60 / 120 / 165 Hz` dan `30 / 60 / 90 / 120 / 165 Hz`).
 - Pemilihan refresh rate boot default (`auto` atau slot spesifik).
 
@@ -89,7 +90,7 @@ Patch refresh rate panel **ICNL9922 (BOE678)** langsung di dalam `vendor_boot.im
 Diintegrasikan dari [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo) (kredit: **@Anomali1304 (Iya, ada apa?)**):
 - Membaca, mem-preview, mengekspor PNG, mengganti gambar, dan mem-build ulang `logo.img` MediaTek (`0x58881688`).
 - Versi Web berjalan penuh di client-side (`src/logoCodec.ts` memakai `CompressionStream`/`DecompressionStream("deflate")`, decode/encode BGRA/BGR/RGB565_LE + verifikasi SHA-256 pasca-rebuild).
-- Versi Android memakai modul Kotlin/Compose `com.splash.logo` yang terintegrasi langsung ke shell tab **AX1 DRIVER**.
+- Versi Android memakai modul Kotlin/Compose `com.splash.logo` yang terintegrasi langsung ke shell tab **my X1**.
 
 ### 5. DTB Editor (`#dtb`)
 
@@ -170,9 +171,9 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 ```text
 .
 ├── .github/workflows/
-│   ├── android-apk.yml              # Build APK + upload artifact AX1-DRIVER-APK
+│   ├── android-apk.yml              # Build APK + upload artifact my-X1-APK
 │   └── release-public.yml           # Publikasi GitHub Release + auto description/changelog
-├── apk/                             # Proyek Android Kotlin + Jetpack Compose (com.driver.ax1)
+├── apk/                             # Proyek Android Kotlin + Jetpack Compose (applicationId: com.mine.AX1)
 │   └── app/src/main/java/com/
 │       ├── driver/ax1/
 │       │   ├── MainActivity.kt      # Shell 5-tab (Mesa, r56p0, OC Panel, Boot Logo, DTB)

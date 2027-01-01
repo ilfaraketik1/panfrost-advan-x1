@@ -13,7 +13,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.driver.ax1"
+        applicationId = "com.mine.AX1"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
