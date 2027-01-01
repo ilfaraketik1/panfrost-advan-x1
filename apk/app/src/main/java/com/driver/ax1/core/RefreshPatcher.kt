@@ -35,7 +35,7 @@ object RefreshPatcher {
     private val V5_30_OFFSETS = intArrayOf(12768, 12776, 12784)
     private val V5_144_OFFSETS = intArrayOf(12812, 12820, 12828)
 
-    private class DiffChunk(val offset: Int, val threeHex: String, val targetHex: String)
+    internal class DiffChunk(val offset: Int, val threeHex: String, val targetHex: String)
 
     class PanelProfile internal constructor(
         val kernelLabel: String,
