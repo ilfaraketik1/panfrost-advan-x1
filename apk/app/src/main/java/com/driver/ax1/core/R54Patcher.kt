@@ -391,9 +391,31 @@ class R54Patcher(private val context: Context) {
         }
     }
 
+    private fun computeAssetPayloadFingerprint(): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val keyFiles = listOf(MANIFEST_FILE, "file_contexts.add", YUV_PROP_FILE, "SHA256SUMS.txt")
+        for (name in keyFiles) {
+            md.update(name.toByteArray(Charsets.UTF_8))
+            runCatching {
+                context.assets.open("$ASSET_PREFIX/$name").use { input ->
+                    val buf = ByteArray(16 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        md.update(buf, 0, n)
+                    }
+                }
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun ensurePayloadExtracted() {
+        val expectedFingerprint = computeAssetPayloadFingerprint()
         val marker = File(payloadCacheDir, ".extracted_ok")
-        if (marker.exists()) return
+        if (marker.exists() && runCatching { marker.readText().trim() }.getOrNull() == expectedFingerprint) {
+            return
+        }
 
         payloadCacheDir.deleteRecursively()
         payloadCacheDir.mkdirs()
@@ -408,11 +430,13 @@ class R54Patcher(private val context: Context) {
         val entries = parseManifest(File(payloadCacheDir, MANIFEST_FILE).readText())
         for (entry in entries) {
             val dst = File(payloadCacheDir, "vendor/${entry.relPath}")
-            runCatching {
+            try {
                 copyAssetFile("$ASSET_PREFIX/vendor/${entry.relPath}", dst)
+            } catch (t: Throwable) {
+                throw PatchException("Gagal mengekstrak aset payload r56p0 (${entry.relPath}): ${t.message}")
             }
         }
-        marker.writeText("ok")
+        marker.writeText(expectedFingerprint)
     }
 
     private fun parseManifest(text: String): List<ManifestEntry> {

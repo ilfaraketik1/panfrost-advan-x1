@@ -798,51 +798,69 @@ export async function ensureFileContextsEntries(
     ? await fsp.readFile(fileContextsPath, "utf-8")
     : "";
   const lines = text.split(/\r?\n/);
-  const existingPatterns = new Set<string>();
-  for (const line of lines) {
-    const s = line.trim();
-    if (!s || s.startsWith("#")) continue;
-    const first = s.split(/\s+/, 1)[0];
-    existingPatterns.add(first);
-  }
-
-  const additions: string[] = [];
-  const seen = new Set<string>();
-
+  const targetMap = new Map<string, string>();
+  const unescapedToKey = new Map<string, string>();
   for (const rel of overlaidRelpaths) {
     const parts = rel.split("/");
     for (let i = 1; i < parts.length; i++) {
       const dirAbs = "/vendor/" + parts.slice(0, i).join("/");
       const escapedDir = escapeFileContextRegex(dirAbs);
-      if (
-        !seen.has(escapedDir) &&
-        !existingPatterns.has(dirAbs) &&
-        !existingPatterns.has(escapedDir)
-      ) {
-        seen.add(escapedDir);
-        additions.push(`${escapedDir} u:object_r:vendor_file:s0`);
+      if (!targetMap.has(escapedDir)) {
+        targetMap.set(escapedDir, "u:object_r:vendor_file:s0");
       }
+      unescapedToKey.set(dirAbs, escapedDir);
     }
 
     const fileAbs = "/vendor/" + rel;
     const escapedFile = escapeFileContextRegex(fileAbs);
-    if (
-      !seen.has(escapedFile) &&
-      !existingPatterns.has(fileAbs) &&
-      !existingPatterns.has(escapedFile)
-    ) {
-      seen.add(escapedFile);
-      additions.push(`${escapedFile} ${selinuxContext}`);
+    targetMap.set(escapedFile, selinuxContext);
+    unescapedToKey.set(fileAbs, escapedFile);
+  }
+
+  const kept: string[] = [];
+  const satisfied = new Set<string>();
+  let updated = 0;
+
+  for (const rawLine of lines) {
+    const s = rawLine.trim();
+    if (!s) continue;
+    if (s.startsWith("#")) {
+      kept.push(s);
+      continue;
+    }
+    const parts = s.split(/\s+/);
+    const pattern = parts[0];
+    const currentCtx = parts[parts.length - 1];
+    const key = targetMap.has(pattern) ? pattern : unescapedToKey.get(pattern);
+    if (key) {
+      const desiredCtx = targetMap.get(key)!;
+      if (currentCtx === desiredCtx) {
+        kept.push(s);
+      } else {
+        kept.push(`${key} ${desiredCtx}`);
+        updated++;
+      }
+      satisfied.add(key);
+    } else {
+      kept.push(s);
     }
   }
 
-  if (additions.length > 0) {
-    const kept = lines.filter((ln) => ln.trim().length > 0);
+  const additions: string[] = [];
+  for (const [key, desiredCtx] of targetMap.entries()) {
+    if (!satisfied.has(key)) {
+      additions.push(`${key} ${desiredCtx}`);
+    }
+  }
+
+  if (additions.length > 0 || updated > 0) {
     kept.push(...additions);
     await fsp.writeFile(fileContextsPath, kept.join("\n") + "\n", "utf-8");
-    log(`  added ${additions.length} SELinux file_contexts entries (${selinuxContext})`);
+    log(
+      `  updated SELinux file_contexts: +${additions.length} added, ${updated} relabeled (${selinuxContext})`,
+    );
   }
-  return additions.length;
+  return additions.length + updated;
 }
 
 export async function getDirSize(dir: string): Promise<number> {
