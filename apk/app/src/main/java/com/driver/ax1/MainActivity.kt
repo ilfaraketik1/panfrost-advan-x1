@@ -1807,7 +1807,7 @@ private fun SettingsDialog(
                         )
                         Text(
                             text = "Partisi /vendor Advan X1 stok bertipe EROFS read-only (0 KB kosong). " +
-                                "APK my X1 (com.mine.AX1) mendukung patch file vendor.img berformat EROFS raw maupun ext4 raw — " +
+                                "APK My X1 (com.mine.AX1) mendukung patch file vendor.img berformat EROFS raw maupun ext4 raw — " +
                                 "tidak melakukan flashing otomatis. Selalu simpan backup vendor.img dan " +
                                 "vbmeta.img stok sebelum flashing dengan fastboot.",
                             style = MaterialTheme.typography.bodySmall,
@@ -1882,7 +1882,7 @@ private fun SettingsDialog(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Terima kasih atas kontribusi dan bantuannya untuk Advan X1.",
+                            text = "Terima kasih atas kontribusi dan bantuannya untuk My X1.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

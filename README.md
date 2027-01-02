@@ -1,4 +1,4 @@
-# my X1 (`com.mine.AX1`)
+# My X1 (`com.mine.AX1`)
 
 Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** serba-lengkap untuk memodifikasi image partisi **Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan **5 alat terintegrasi** dalam satu aplikasi:
 
@@ -12,7 +12,7 @@ Tool ini **tidak** mem-flash otomatis ke perangkat — seluruh hasil patch diund
 
 ## Unduhan APK
 
-Build terbaru **my X1** (`com.mine.AX1`, `arm64-v8a`) dipublikasikan ke **GitHub Releases** melalui workflow publikasi terpisah:
+Build terbaru **My X1** (`com.mine.AX1`, `arm64-v8a`) dipublikasikan ke **GitHub Releases** melalui workflow publikasi terpisah:
 
 - **Download APK**: [`my-X1.apk`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/my-X1.apk)
 - **Checksum SHA-256**: [`SHA256SUMS.txt`](https://github.com/ilfaraketik1/panfrost-advan-x1/releases/latest/download/SHA256SUMS.txt)
@@ -90,7 +90,7 @@ Patch refresh rate panel **ICNL9922 (BOE678)** langsung di dalam `vendor_boot.im
 Diintegrasikan dari [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo) (kredit: **@Anomali1304 (Iya, ada apa?)**):
 - Membaca, mem-preview, mengekspor PNG, mengganti gambar, dan mem-build ulang `logo.img` MediaTek (`0x58881688`).
 - Versi Web berjalan penuh di client-side (`src/logoCodec.ts` memakai `CompressionStream`/`DecompressionStream("deflate")`, decode/encode BGRA/BGR/RGB565_LE + verifikasi SHA-256 pasca-rebuild).
-- Versi Android memakai modul Kotlin/Compose `com.splash.logo` yang terintegrasi langsung ke shell tab **my X1**.
+- Versi Android memakai modul Kotlin/Compose `com.splash.logo` yang terintegrasi langsung ke shell tab **My X1**.
 
 ### 5. DTB Editor (`#dtb`)
 

@@ -1,4 +1,4 @@
-name: Publish Public Release (my X1)
+name: Publish Public Release (My X1)
 
 on:
   push:
@@ -14,7 +14,7 @@ on:
       release_title:
         description: "Judul rilis publik (kosong = otomatis dari tag)"
         required: false
-        default: "my X1 (Advan X1)"
+        default: "My X1 (Advan X1)"
         type: string
       run_id:
         description: "Run ID opsional dari workflow android-apk.yml (kosong = run sukses terbaru)"
@@ -74,7 +74,7 @@ jobs:
               --jq '.[0].databaseId // empty')"
           fi
           if [[ -z "${RUN_ID}" ]]; then
-            echo "ERROR: Belum ada run sukses dari android-apk.yml. Jalankan workflow 'Android APK (my X1)' terlebih dahulu atau isi input run_id." >&2
+            echo "ERROR: Belum ada run sukses dari android-apk.yml. Jalankan workflow 'Android APK (My X1)' terlebih dahulu atau isi input run_id." >&2
             exit 1
           fi
           SOURCE_HEAD_SHA="$(gh run view "${RUN_ID}" \
@@ -131,7 +131,7 @@ jobs:
 
           if [[ "${EVENT_NAME}" == "push" ]]; then
             RELEASE_TAG="${REF_NAME}"
-            RELEASE_TITLE="my X1 (${RELEASE_TAG})"
+            RELEASE_TITLE="My X1 (${RELEASE_TAG})"
             IS_PRERELEASE="false"
             IS_LATEST="true"
           else
@@ -139,7 +139,7 @@ jobs:
             if [[ -n "${INPUT_TITLE}" ]]; then
               RELEASE_TITLE="${INPUT_TITLE} (${RELEASE_TAG})"
             else
-              RELEASE_TITLE="my X1 (${RELEASE_TAG})"
+              RELEASE_TITLE="My X1 (${RELEASE_TAG})"
             fi
             IS_PRERELEASE="${INPUT_PRERELEASE}"
             IS_LATEST="${INPUT_MAKE_LATEST}"
@@ -176,7 +176,7 @@ jobs:
           RELEASE_DATE_UTC="$(date -u '+%Y-%m-%d %H:%M UTC')"
 
           {
-            echo "APK **my X1** (\`com.mine.AX1\`, \`arm64-v8a\`) — rilis publik **${RELEASE_TAG}** (${RELEASE_DATE_UTC})."
+            echo "APK **My X1** (\`com.mine.AX1\`, \`arm64-v8a\`) — rilis publik **${RELEASE_TAG}** (${RELEASE_DATE_UTC})."
             echo ""
             echo "### Unduhan Langsung (Publik)"
             echo "- **my-X1.apk** (${APK_SIZE}): https://github.com/${GITHUB_REPOSITORY}/releases/download/${RELEASE_TAG}/my-X1.apk"
