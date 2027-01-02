@@ -2,7 +2,7 @@ fe4a82ddcbdf0780dd35443906f16aa2bc2a1d3db1cbf535b6a9644adc217501  /vendor/bin/hw
 32c62ebcc9888aba52de236fe018baa39aad5807a5d924784e72200232934f08  /vendor/bin/hw/android.hardware.graphics.allocator@4.0-service-mediatek
 9f988116d3bfdc9bc393c4a8f6edcfb6f036e779cf803d1a4c9eafefb7094632  /vendor/bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789
 32c62ebcc9888aba52de236fe018baa39aad5807a5d924784e72200232934f08  /vendor/bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.mt6789
-eac547f27560a91a14102e218b37ace17a02e49b62488333178f976fed652eb1  /vendor/etc/gralloc/cam.xml
+af0fa5a32e99c47d34022fb211a61d3c5086b51ed3cf6d4883fead0efe6f94d8  /vendor/etc/gralloc/cam.xml
 5e7c20de6ab8aca179043df653f54ffcb1937e5fa5bda8f81df5e6c765022ebd  /vendor/etc/gralloc/dpu.xml
 716ec01166c1097f6dc4b37bfbceb7a523ae7b404a7992d9ecb8111f13e73ae9  /vendor/etc/gralloc/dpu_aeu.xml
 aa3e59ae17bd63e2d9b9da7cf510f5a455260eb6898ad2aa9bb2b66ba3986408  /vendor/etc/gralloc/gpu.xml

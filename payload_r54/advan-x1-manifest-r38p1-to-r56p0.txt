@@ -23,7 +23,7 @@ ADDED - 32c62ebcc9888aba52de236fe018baa39aad5807a5d924784e72200232934f08 /vendor
 ADDED - 8c656a84a4acc267e847221c7bbc722838ef534db7361f8449b6edfbf32429c0 /vendor/etc/mali_platform.config
 ADDED - 5ee5034012f2b965e6d486b571e4db8c37d44438de2fc631b9cc9911050adc34 /vendor/etc/vintf/manifest/manifest_allocator.xml
 ADDED - 44f248ca0e0d02459e1551771e3399ce0c3891d98694b7a487e73359868c2a2e /vendor/etc/vintf/manifest/mapper.mediatek.xml
-ADDED - eac547f27560a91a14102e218b37ace17a02e49b62488333178f976fed652eb1 /vendor/etc/gralloc/cam.xml
+ADDED - af0fa5a32e99c47d34022fb211a61d3c5086b51ed3cf6d4883fead0efe6f94d8 /vendor/etc/gralloc/cam.xml
 ADDED - 5e7c20de6ab8aca179043df653f54ffcb1937e5fa5bda8f81df5e6c765022ebd /vendor/etc/gralloc/dpu.xml
 ADDED - 716ec01166c1097f6dc4b37bfbceb7a523ae7b404a7992d9ecb8111f13e73ae9 /vendor/etc/gralloc/dpu_aeu.xml
 ADDED - aa3e59ae17bd63e2d9b9da7cf510f5a455260eb6898ad2aa9bb2b66ba3986408 /vendor/etc/gralloc/gpu.xml

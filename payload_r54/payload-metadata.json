@@ -80,6 +80,15 @@
       "patched_symbols": ["_ZN15BufferAllocatorD1Ev", "_ZN15BufferAllocatorD2Ev"]
     }
   ],
+  "gralloc_patches": [
+    {
+      "path": "/vendor/etc/gralloc/cam.xml",
+      "size_bytes": 1043,
+      "original_sha256": "eac547f27560a91a14102e218b37ace17a02e49b62488333178f976fed652eb1",
+      "sha256": "af0fa5a32e99c47d34022fb211a61d3c5086b51ed3cf6d4883fead0efe6f94d8",
+      "change": "FORMAT_RGB16 permission NO -> WO (fixes RAW16 + CPU-RoWo + HW_CAM_WRITE rejection in allocator-V2-mediatek.so 0x3213c)"
+    }
+  ],
   "delta_vs_r54p1": {
     "shim_replaced": "libr54shim.so -> libr56shim.so (vc31)",
     "new_hal_stack": [
