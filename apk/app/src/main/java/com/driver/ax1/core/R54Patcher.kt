@@ -16,7 +16,7 @@ import java.util.UUID
  * Pipeline patch vendor.img Mali-G57 r38p1 -> r56p0 (r56p0-19eac0 vc31) khusus Advan X1 (MT6789H, arm64-v8a):
  *   salin input SAF -> deteksi magic header (raw EROFS / ext4)
  *   -> extract via libextract_erofs.so (EROFS) atau Ext4Support (ext4)
- *   -> verifikasi SHA-256 & overlay 26 file r56p0 vc31 (lib64/, bin/hw/, etc/) + 5 symlink dari assets/r54/vendor/
+ *   -> verifikasi SHA-256 & overlay 28 file r56p0 vc31 (lib64/, bin/hw/, etc/) + 5 symlink dari assets/r54/vendor/
  *   -> tambah fs_config (0755 untuk biner bin/hw/) & SELinux file_contexts.add + exact-path labels
  *   -> merge Mali platform, 12 YUV bucket & GPU profiler prop (system.prop) & opsional loader stok Mali
  *   -> repack via libmkfs_erofs.so (EROFS) atau libmke2fs.so + libe2fsdroid.so (ext4) -> simpan ke SAF.
@@ -221,6 +221,22 @@ class R54Patcher(private val context: Context) {
                     log(
                         "  WARN pre-flight libc++.so: simbol $requiredSym tidak ditemukan — " +
                             "berisiko SIGSEGV surfaceflinger dengan r56p0 Android 16; pertimbangkan libc++.so kompatibel.",
+                    )
+                }
+            }
+            val dmaBufHeapFile = File(layout.vendorRoot, "lib64/libdmabufheap.so")
+            if (dmaBufHeapFile.isFile) {
+                val requiredSyms = listOf("_ZN15BufferAllocatorD1Ev", "_ZN15BufferAllocatorD2Ev")
+                val missingSyms = runCatching {
+                    val content = dmaBufHeapFile.readBytes().toString(Charsets.ISO_8859_1)
+                    requiredSyms.filterNot { content.contains(it) }
+                }.getOrDefault(requiredSyms)
+                if (missingSyms.isEmpty()) {
+                    log("  pre-flight libdmabufheap.so: OK (${requiredSyms.joinToString(", ")} tersedia)")
+                } else {
+                    log(
+                        "  WARN pre-flight libdmabufheap.so: simbol hilang (${missingSyms.joinToString(", ")}) — " +
+                            "perbarui dari payload r56p0 terbaru.",
                     )
                 }
             }
@@ -802,6 +818,8 @@ class R54Patcher(private val context: Context) {
             "lib64/vendor.mediatek.hardware.graphics-V1-ndk.so",
             "lib64/arm.graphics-V5-ndk.so",
             "lib64/android.hardware.graphics.common-V7-ndk.so",
+            "lib64/libc++.so",
+            "lib64/libdmabufheap.so",
             "lib64/hw/android.hardware.graphics.allocator-V2-mediatek.so",
             "lib64/hw/mapper.donor.so",
             "lib64/hw/mapper.mediatek.so",

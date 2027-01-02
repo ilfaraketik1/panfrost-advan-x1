@@ -1117,7 +1117,7 @@ private fun PatcherScreen(
                             onCheckedChange = { applySelinuxRules = it },
                         )
                         OptionCheckbox(
-                            label = "Verifikasi SHA-256 seluruh 26 file payload",
+                            label = "Verifikasi SHA-256 seluruh 28 file payload",
                             checked = verifyChecksums,
                             enabled = !busy,
                             onCheckedChange = { verifyChecksums = it },

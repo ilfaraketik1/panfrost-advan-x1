@@ -365,7 +365,7 @@ export default function R54PatcherPage() {
         <code className="text-fg/90 font-mono text-[13px]">vendor.img</code> Advan X1
         (MT6789H / Mali-G57 MC2 r0p1 <code className="text-fg/90 font-mono text-[12px]">0x9093</code>,{" "}
         <code className="text-fg/90 font-mono text-[12px]">arm64-v8a</code>) dengan paket{" "}
-        {status?.totalCount || 26} file (14 <code className="font-mono text-[12px]">lib64</code> + 4{" "}
+        {status?.totalCount || 28} file (16 <code className="font-mono text-[12px]">lib64</code> + 4{" "}
         <code className="font-mono text-[12px]">bin/hw</code> + 8{" "}
         <code className="font-mono text-[12px]">etc</code> +{" "}
         {status?.metadata?.file_counts?.symlinks ?? 5} symlink) dari{" "}
@@ -475,7 +475,7 @@ export default function R54PatcherPage() {
                 Tambahkan aturan <code className="font-mono">file_contexts.add</code> &amp; label exact-path
               </span>
               <span className="block text-muted">
-                Sisipkan {status?.fileContextsRules.length || 22} aturan SELinux untuk{" "}
+                Sisipkan {status?.fileContextsRules.length || 24} aturan SELinux untuk{" "}
                 <code className="font-mono">same_process_hal_file</code> (<code className="font-mono">lib64/</code>),{" "}
                 <code className="font-mono">hal_graphics_allocator_default_exec</code> (<code className="font-mono">bin/hw/</code>), dan{" "}
                 <code className="font-mono">vendor_configs_file</code> (<code className="font-mono">etc/</code>).
@@ -494,7 +494,7 @@ export default function R54PatcherPage() {
             <span>
               <span className="text-fg font-medium">Verifikasi SHA-256 seluruh file payload</span>
               <span className="block text-muted">
-                Pastikan seluruh {status?.totalCount || 26} file cocok dengan{" "}
+                Pastikan seluruh {status?.totalCount || 28} file cocok dengan{" "}
                 <code className="font-mono">
                   {status?.manifestFile ?? "advan-x1-manifest-r56p0.txt"}
                 </code>{" "}

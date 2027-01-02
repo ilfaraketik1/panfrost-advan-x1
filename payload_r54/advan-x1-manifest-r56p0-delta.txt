@@ -12,3 +12,5 @@ d1e6865cbc578aef9c173ebbf3c2853dcd888d3fef6c83dce93ff36573f87f5b  /vendor/lib64/
 f7eb1a5f5953a6d810c9895baded6b42fbcb3b7d5f37b0dda7e18b2c048b6e71  /vendor/lib64/hw/mapper.mediatek.so
 e50ef5159d45715b72381110344b0a6310e1c41c4cf47bc5cb15c07e3c1faf73  /vendor/lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so
 2d21309f81241f69e7fb005df939f0515a304050d6a758dfaeb1b5136078ab7a  /vendor/lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-rom.so
+32a2097f6d7dad8658d228dc4cf4b81b5cc132d6078efe619f5c40c98506a5f4  /vendor/lib64/libc++.so
+abb1a21a5f1e095f61197d310655aebd0cc1fcd40f1714ab3a6b9d623bf0b643  /vendor/lib64/libdmabufheap.so

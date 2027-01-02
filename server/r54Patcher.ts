@@ -64,6 +64,8 @@ const R54_ADDED_FILES = new Set([
   "lib64/vendor.mediatek.hardware.graphics-V1-ndk.so",
   "lib64/arm.graphics-V5-ndk.so",
   "lib64/android.hardware.graphics.common-V7-ndk.so",
+  "lib64/libc++.so",
+  "lib64/libdmabufheap.so",
   "lib64/hw/android.hardware.graphics.allocator-V2-mediatek.so",
   "lib64/hw/mapper.donor.so",
   "lib64/hw/mapper.mediatek.so",
@@ -826,6 +828,21 @@ export async function patchR54Image(params: {
       } else {
         log(
           `  WARN pre-flight libc++.so: simbol ${requiredSym} tidak ditemukan — berisiko SIGSEGV surfaceflinger dengan r56p0 Android 16; pertimbangkan bundel libc++.so kompatibel.`,
+        );
+      }
+    }
+    const dmaBufHeapPath = path.join(vendorRoot, "lib64", "libdmabufheap.so");
+    if (fs.existsSync(dmaBufHeapPath)) {
+      const dmaBuf = await fsp.readFile(dmaBufHeapPath);
+      const requiredSyms = ["_ZN15BufferAllocatorD1Ev", "_ZN15BufferAllocatorD2Ev"];
+      const missingSyms = requiredSyms.filter(
+        (sym) => !dmaBuf.includes(Buffer.from(sym, "ascii")),
+      );
+      if (missingSyms.length === 0) {
+        log(`  pre-flight libdmabufheap.so: OK (${requiredSyms.join(", ")} tersedia)`);
+      } else {
+        log(
+          `  WARN pre-flight libdmabufheap.so: simbol hilang (${missingSyms.join(", ")}) — perbarui dari payload r56p0 terbaru.`,
         );
       }
     }

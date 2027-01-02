@@ -84,6 +84,12 @@ check_runtime_deps() {
     log_bg "ABORT overlay: android.hardware.graphics.common-V7-ndk.so hilang"
     return 1
   fi
+
+  DTOR_SYM="_ZN15BufferAllocatorD1Ev"
+  if ! has_symbol "$DTOR_SYM" "$MODDIR/system/vendor/lib64/libdmabufheap.so" && \
+     ! has_symbol "$DTOR_SYM" /vendor/lib64/libdmabufheap.so; then
+    log_bg "WARN: $DTOR_SYM tidak ditemukan di vendor/module libdmabufheap.so"
+  fi
   return 0
 }
 
@@ -145,6 +151,9 @@ overlay_lib64() {
   check_label "$OV/upper/egl/mt6789/libGLES_mali.so" "$SP" || LAB_OK=0
   if [ -f "$OV/upper/libc++.so" ]; then
     check_label "$OV/upper/libc++.so" "$SP" || LAB_OK=0
+  fi
+  if [ -f "$OV/upper/libdmabufheap.so" ]; then
+    check_label "$OV/upper/libdmabufheap.so" "$SP" || LAB_OK=0
   fi
   if [ "$LAB_OK" != 1 ]; then
     umount "$OV" 2>/dev/null

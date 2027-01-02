@@ -11,6 +11,8 @@ ADDED - 001bda263c537f351b9c991159eb04f999bf43d8227e76e0ece402ef84a7ac12 /vendor
 ADDED - 863060405d5b4799f972209648a0b24fe3d459ba701672b82aceda04048ea7d3 /vendor/lib64/vendor.mediatek.hardware.graphics-V1-ndk.so
 ADDED - 334a5c0b8c24ce2b06305500e924523d95d8d53b98aaed1cfd08c0248ff48011 /vendor/lib64/arm.graphics-V5-ndk.so
 ADDED - 8b7698fc5f7a01157d411167857da049285b4582d82b66bab9ba05251cba4053 /vendor/lib64/android.hardware.graphics.common-V7-ndk.so
+ADDED - 32a2097f6d7dad8658d228dc4cf4b81b5cc132d6078efe619f5c40c98506a5f4 /vendor/lib64/libc++.so
+ADDED - abb1a21a5f1e095f61197d310655aebd0cc1fcd40f1714ab3a6b9d623bf0b643 /vendor/lib64/libdmabufheap.so
 ADDED - 31f2d8f9d974f729d3d53ad7796767e9770750a1eb4cc3937434302cec789f49 /vendor/lib64/hw/android.hardware.graphics.allocator-V2-mediatek.so
 ADDED - 547995e7ea624293baf8ea3ccab6e99cb20a5681823db9508750f0143010c13e /vendor/lib64/hw/mapper.donor.so
 ADDED - f7eb1a5f5953a6d810c9895baded6b42fbcb3b7d5f37b0dda7e18b2c048b6e71 /vendor/lib64/hw/mapper.mediatek.so

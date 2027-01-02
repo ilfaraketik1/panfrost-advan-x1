@@ -80,9 +80,17 @@ if grep -a -q '_ZNSt3__113__hash_memoryEPKvm' "$MODPATH/system/vendor/lib64/egl/
   if [ "$CXX_OK" != 1 ]; then
     ui_print "! PERINGATAN KRITIS: _ZNSt3__113__hash_memoryEPKvm TIDAK ditemukan di /vendor/lib64/libc++.so!"
     ui_print "! libMEOW akan gagal memuat libGLES_mali.so dan surfaceflinger akan SIGSEGV."
-    ui_print "! Solusi: bundel libc++.so kompatibel (Android 16 / LLVM 19+) via LIBCXX_PATH saat repack."
+    ui_print "! Solusi: aktifkan INCLUDE_LIBCXX=true atau set LIBCXX_PATH saat repack."
     ui_print "! post-fs-data.sh akan membatalkan overlay otomatis (fail-soft) agar perangkat tetap boot."
   fi
+fi
+
+# Pre-flight check: allocator-V2-mediatek.so & mapper.donor.so membutuhkan _ZN15BufferAllocatorD1Ev
+if [ -f "$MODPATH/system/vendor/lib64/libdmabufheap.so" ] && grep -a -q '_ZN15BufferAllocatorD1Ev' "$MODPATH/system/vendor/lib64/libdmabufheap.so" 2>/dev/null; then
+  ui_print "- Bundled libdmabufheap.so menyediakan _ZN15BufferAllocatorD1Ev/D2Ev."
+elif ! grep -a -q '_ZN15BufferAllocatorD1Ev' /vendor/lib64/libdmabufheap.so 2>/dev/null; then
+  ui_print "! PERINGATAN: _ZN15BufferAllocatorD1Ev tidak ditemukan di /vendor/lib64/libdmabufheap.so!"
+  ui_print "! Aktifkan INCLUDE_LIBDMABUFHEAP=true saat repack agar allocator-V2 bisa berjalan."
 fi
 
 # Cek apakah KernelSU/KSU Next aktif dan deteksi duplikasi vendor.gralloc-4-0

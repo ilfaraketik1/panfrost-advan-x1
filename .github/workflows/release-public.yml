@@ -184,7 +184,7 @@ jobs:
             echo ""
             echo "### Alat Terintegrasi"
             echo "- **Mesa Panfrost & PanVK** — patch \`vendor.img\` (EROFS / ext4 raw) dari \`ilfaraketik1/mesa-advan-x1\` (\`advan-x1-latest\`)"
-            echo "- **Mali-G57 r56p0** — upgrade driver ke r56p0-19eac0 vc31 (26 file + 5 symlink, 12 YUV bucket EGL + GPU profiler, SELinux 202504) dengan pilihan mode spoof GPU (\`Default\` / \`G720\` / \`G925\`)"
+            echo "- **Mali-G57 r56p0** — upgrade driver ke r56p0-19eac0 vc31 (28 file + 5 symlink, termasuk \`libc++.so\` & \`libdmabufheap.so\` patched, 12 YUV bucket EGL + GPU profiler, SELinux 202504) dengan pilihan mode spoof GPU (\`Default\` / \`G720\` / \`G925\`)"
             echo "- **OC Panel (Hz)** — patch refresh rate panel ICNL9922 (BOE678) pada \`vendor_boot.img\` v4 (kernel 5.10 & 6.18; 3/4/5 slot)"
             echo "- **Boot Logo Editor** — inspect, ganti gambar, ekspor PNG, dan rebuild \`logo.img\` MTK (dari \`Anomali1304/The_Logo\`)"
             echo "- **DTB Editor** — edit topologi cluster CPU, slot CSRAM, kapasitas EAS, dan DTS pada \`vendor_boot.img\` v3/v4 MT6789 (dari \`Anomali1304/DTB_Editor\`)"
