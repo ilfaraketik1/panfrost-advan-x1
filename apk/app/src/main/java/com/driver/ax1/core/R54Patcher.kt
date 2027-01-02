@@ -205,8 +205,10 @@ class R54Patcher(private val context: Context) {
                 log("  symlink: $relPath -> $target")
             }
 
-            if (layout.fsConfig != null && copied.isNotEmpty()) {
-                ensureFsConfigEntries(layout.fsConfig, copied + symlinkPaths, log)
+            val addedInitFiles = patchAllocatorInitRc(layout.vendorRoot, log)
+            val fsEntries = copied + symlinkPaths + addedInitFiles
+            if (layout.fsConfig != null && fsEntries.isNotEmpty()) {
+                ensureFsConfigEntries(layout.fsConfig, fsEntries, log)
             }
 
             val libcxxFile = File(layout.vendorRoot, "lib64/libc++.so")
@@ -253,7 +255,7 @@ class R54Patcher(private val context: Context) {
                 if (layout.fileContexts != null) {
                     val libPaths = (copied + symlinkPaths).filter { it.startsWith("lib64/") }
                     val binPaths = copied.filter { it.startsWith("bin/") }
-                    val etcPaths = copied.filter { it.startsWith("etc/") }
+                    val etcPaths = (copied + addedInitFiles).filter { it.startsWith("etc/") }
                     if (libPaths.isNotEmpty()) {
                         seLinuxAdded += Ext4Support.ensureExactFileContexts(
                             layout.fileContexts,
@@ -492,6 +494,48 @@ class R54Patcher(private val context: Context) {
         }
         val digest = sha256File(target)
         log("  spoof GPU: ${spoof.label} (${patches.size} patch, sha256 ${digest.take(12)}...)")
+    }
+
+    private suspend fun patchAllocatorInitRc(
+        vendorRoot: File,
+        log: suspend (String) -> Unit,
+    ): List<String> {
+        val initDir = File(vendorRoot, "etc/init")
+        if (!initDir.exists()) initDir.mkdirs()
+
+        val addedEtcFiles = mutableListOf<String>()
+        var rewrittenCount = 0
+        var hasV2Service = false
+
+        initDir.listFiles()?.forEach { rcFile ->
+            if (!rcFile.isFile || !rcFile.name.endsWith(".rc")) return@forEach
+            val content = rcFile.readText()
+            if (content.contains(ALLOC_V2_DIRECT)) {
+                hasV2Service = true
+            }
+            if (ALLOC_WRAPPER_REGEX.containsMatchIn(content)) {
+                val updated = ALLOC_WRAPPER_REGEX.replace(content, ALLOC_HIDL_DIRECT)
+                rcFile.writeText(updated)
+                rewrittenCount++
+                log("  init rc: bypass alloc-wrapper -> HIDL direct (${rcFile.name})")
+            }
+        }
+
+        if (!hasV2Service) {
+            val v2RcFile = File(vendorRoot, ALLOC_V2_RC_REL)
+            v2RcFile.parentFile?.mkdirs()
+            v2RcFile.writeText(ALLOC_V2_RC_CONTENT)
+            v2RcFile.setReadable(true, false)
+            v2RcFile.setWritable(true, true)
+            v2RcFile.setExecutable(false, false)
+            addedEtcFiles.add(ALLOC_V2_RC_REL)
+            log("  init rc: added $ALLOC_V2_RC_REL (AIDL V2 direct, tanpa execute_no_trans)")
+        }
+
+        if (rewrittenCount == 0 && hasV2Service) {
+            log("  init rc: HIDL/AIDL allocator direct sudah terkonfigurasi")
+        }
+        return addedEtcFiles
     }
 
     private fun sha256File(file: File): String {
@@ -852,6 +896,25 @@ class R54Patcher(private val context: Context) {
 
         private const val MALI_DRIVER_REL = "lib64/egl/mt6789/libGLES_mali.so"
         private const val MALI_R56P0_DRIVER_EXPECTED_SIZE = 52034337L
+        private const val ALLOC_HIDL_DIRECT =
+            "/vendor/bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789"
+        private const val ALLOC_V2_DIRECT =
+            "/vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek"
+        private const val ALLOC_V2_RC_REL =
+            "etc/init/android.hardware.graphics.allocator-V2-service-mediatek.rc"
+        private val ALLOC_WRAPPER_REGEX =
+            Regex("""/vendor/bin/hw/(?:mt6789/)?android\.hardware\.graphics\.allocator@4\.0-service-mediatek(?:\.mt6789)?(?=\s|$)""")
+        private val ALLOC_V2_RC_CONTENT = listOf(
+            "service vendor.gralloc-v2 /vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek",
+            "    interface aidl android.hardware.graphics.allocator.IAllocator/default",
+            "    class hal animation",
+            "    user system",
+            "    group graphics drmrpc",
+            "    capabilities SYS_NICE",
+            "    onrestart restart --only-if-running surfaceflinger",
+            "    task_profiles ProcessCapacityHigh HighPerformance",
+            "",
+        ).joinToString("\n")
 
         // Verified byte-for-byte against libGLES_mali_r56_g720.zip and libGLES_mali_r56_g925.zip.
         private val R56_GPU_SPOOF_PATCHES: Map<GpuSpoof, List<GpuSpoofPatch>> = mapOf(

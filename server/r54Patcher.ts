@@ -271,6 +271,70 @@ async function applyGpuSpoof(
   );
 }
 
+const ALLOC_WRAPPER_RE =
+  /\/vendor\/bin\/hw\/(?:mt6789\/)?android\.hardware\.graphics\.allocator@4\.0-service-mediatek(?:\.mt6789)?(?=\s|$)/g;
+const ALLOC_HIDL_DIRECT =
+  "/vendor/bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789";
+const ALLOC_V2_DIRECT =
+  "/vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek";
+const ALLOC_V2_RC_REL = "etc/init/android.hardware.graphics.allocator-V2-service-mediatek.rc";
+const ALLOC_V2_RC_CONTENT = [
+  "service vendor.gralloc-v2 /vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek",
+  "    interface aidl android.hardware.graphics.allocator.IAllocator/default",
+  "    class hal animation",
+  "    user system",
+  "    group graphics drmrpc",
+  "    capabilities SYS_NICE",
+  "    onrestart restart --only-if-running surfaceflinger",
+  "    task_profiles ProcessCapacityHigh HighPerformance",
+  "",
+].join("\n");
+
+/**
+ * Bypass the r56p0 alloc-wrapper ELF in vendor/etc/init/*.rc so Android init spawns
+ * both the HIDL @4.0 and AIDL V2 allocators directly. This avoids SELinux Enforcing
+ * execute_no_trans denials (exit status 127) without requiring live magiskpolicy/ksud.
+ */
+async function patchAllocatorInitRc(vendorRoot: string, log: LogFn): Promise<string[]> {
+  const initDir = path.join(vendorRoot, "etc", "init");
+  if (!fs.existsSync(initDir)) {
+    await fsp.mkdir(initDir, { recursive: true });
+  }
+  const addedEtcFiles: string[] = [];
+  let rewrittenCount = 0;
+  let hasV2Service = false;
+
+  const entries = await fsp.readdir(initDir, { withFileTypes: true });
+  for (const ent of entries) {
+    if (!ent.isFile() || !ent.name.endsWith(".rc")) continue;
+    const rcPath = path.join(initDir, ent.name);
+    const content = await fsp.readFile(rcPath, "utf-8");
+    if (content.includes(ALLOC_V2_DIRECT)) {
+      hasV2Service = true;
+    }
+    ALLOC_WRAPPER_RE.lastIndex = 0;
+    if (ALLOC_WRAPPER_RE.test(content)) {
+      ALLOC_WRAPPER_RE.lastIndex = 0;
+      const updated = content.replace(ALLOC_WRAPPER_RE, ALLOC_HIDL_DIRECT);
+      await fsp.writeFile(rcPath, updated, "utf-8");
+      rewrittenCount++;
+      log(`  init rc: bypass alloc-wrapper -> HIDL direct (${ent.name})`);
+    }
+  }
+
+  if (!hasV2Service) {
+    const v2RcPath = path.join(vendorRoot, ALLOC_V2_RC_REL);
+    await fsp.writeFile(v2RcPath, ALLOC_V2_RC_CONTENT, { encoding: "utf-8", mode: 0o644 });
+    addedEtcFiles.push(ALLOC_V2_RC_REL);
+    log(`  init rc: added ${ALLOC_V2_RC_REL} (AIDL V2 direct, tanpa execute_no_trans)`);
+  }
+
+  if (rewrittenCount === 0 && hasV2Service) {
+    log("  init rc: HIDL/AIDL allocator direct sudah terkonfigurasi");
+  }
+  return addedEtcFiles;
+}
+
 async function appendFileContextsRules(
   fileContextsPath: string,
   rules: string[],
@@ -815,8 +879,10 @@ export async function patchR54Image(params: {
       log(`  symlink: ${link.relPath} -> ${link.target}`);
     }
 
-    if (fsConfig && copied.length > 0) {
-      await ensureFsConfigEntries(fsConfig, [...copied, ...symlinkPaths], log, fileModeForRel);
+    const addedInitFiles = await patchAllocatorInitRc(vendorRoot, log);
+    const fsEntries = [...copied, ...symlinkPaths, ...addedInitFiles];
+    if (fsConfig && fsEntries.length > 0) {
+      await ensureFsConfigEntries(fsConfig, fsEntries, log, fileModeForRel);
     }
 
     const libcxxPath = path.join(vendorRoot, "lib64", "libc++.so");
@@ -862,7 +928,7 @@ export async function patchR54Image(params: {
       if (fileContexts) {
         const libPaths = [...copied, ...symlinkPaths].filter((p) => p.startsWith("lib64/"));
         const binPaths = copied.filter((p) => p.startsWith("bin/"));
-        const etcPaths = copied.filter((p) => p.startsWith("etc/"));
+        const etcPaths = [...copied, ...addedInitFiles].filter((p) => p.startsWith("etc/"));
         if (libPaths.length > 0) {
           seLinuxRulesAdded += await ensureFileContextsEntries(
             fileContexts,
