@@ -28,7 +28,7 @@ import {
 } from "./patcher.ts";
 
 export const R54_REPO_URL = "https://github.com/ilfaraketik1/r56p0-payload";
-export const R54_RELEASE_TAG = "r56p0-latest";
+export const R54_RELEASE_TAG = "payload-r56p0-latest";
 export const R54_RELEASE_BASE = `${R54_REPO_URL}/releases/download/${R54_RELEASE_TAG}`;
 export const R54_RAW_BASE =
   "https://raw.githubusercontent.com/ilfaraketik1/r56p0-payload/main";

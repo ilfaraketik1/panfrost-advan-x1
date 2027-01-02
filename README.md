@@ -3,7 +3,7 @@
 Aplikasi **Web (Node.js + Express + React)** dan **Android APK (Kotlin + Jetpack Compose)** serba-lengkap untuk memodifikasi image partisi **Advan X1** (MediaTek MT6789H / Mali-G57 MC2 `r0p1`, `arm64-v8a`) dengan **5 alat terintegrasi** dalam satu aplikasi:
 
 1. **Mesa Panfrost & PanVK (`#mesa`)** — menyisipkan 5 library Mesa OpenGL ES & Vulkan dari [`ilfaraketik1/mesa-advan-x1`](https://github.com/ilfaraketik1/mesa-advan-x1) (`advan-x1-latest`) ke `vendor.img`.
-2. **Mali-G57 r56p0 Patcher (`#r54`)** — upgrade stack grafis Mali `r38p1 → r56p0-19eac0` **vc31** (donor `Samsung SM-A076B`: **28 file** — 24 baru + 4 diubah — **+ 5 symlink**, termasuk `libc++.so` & `libdmabufheap.so` patched, 2 properti platform Mali + 12 YUV bucket EGL + 8 properti GPU profiler, aturan SELinux `file_contexts.add` & `sepolicy.rule`) dari [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload) (`r56p0-latest`).
+2. **Mali-G57 r56p0 Patcher (`#r54`)** — upgrade stack grafis Mali `r38p1 → r56p0-19eac0` **vc31** (donor `Samsung SM-A076B`: **28 file** — 24 baru + 4 diubah — **+ 5 symlink**, termasuk `libc++.so` & `libdmabufheap.so` patched, `etc/gralloc/cam.xml` patched `FORMAT_RGB16=WO`, 2 properti platform Mali + 12 YUV bucket EGL + 8 properti GPU profiler, aturan SELinux `file_contexts.add` & `sepolicy.rule`) dari [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload) (`payload-r56p0-latest`).
 3. **OC Panel (Hz) (`#refresh`)** — patch refresh rate panel ICNL9922 (BOE678) pada `vendor_boot.img` v4 dengan deteksi otomatis **kernel 5.10** (5–165 Hz) & **6.18** (1–240 Hz), mode 3/4/5 slot.
 4. **Boot Logo Editor (`#logo`)** — inspect, ganti gambar, ekspor PNG, dan rebuild `logo.img` MediaTek (magic `0x58881688`), diintegrasikan dari [`Anomali1304/The_Logo`](https://github.com/Anomali1304/The_Logo).
 5. **DTB Editor (`#dtb`)** — edit topologi cluster CPU, slot CSRAM, kapasitas EAS, dan DTS pada `vendor_boot.img` v3/v4 MT6789, diintegrasikan dari [`Anomali1304/DTB_Editor`](https://github.com/Anomali1304/DTB_Editor).
@@ -63,7 +63,7 @@ Mode loader grafis (`vendor/build.prop`):
 
 ### 2. Mali-G57 r56p0 Patcher (`#r54`)
 
-Diambil dari rilis [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload/releases/tag/r56p0-latest) (`r56p0-latest`, `r56p0-19eac0` **vc31** dari donor `Samsung SM-A076B`) berisi **28 file regular + 5 symlink** (`arm64-v8a`), diverifikasi SHA-256 arsip `advan-x1-payload-r38-to-r56p0-packaged.zip` **dan** seluruh 28 file terhadap `advan-x1-manifest-r56p0.txt`:
+Diambil dari rilis [`ilfaraketik1/r56p0-payload`](https://github.com/ilfaraketik1/r56p0-payload/releases/tag/payload-r56p0-latest) (`payload-r56p0-latest`, `r56p0-19eac0` **vc31** dari donor `Samsung SM-A076B`) berisi **28 file regular + 5 symlink** (`arm64-v8a`), diverifikasi SHA-256 arsip `advan-x1-payload-r38-to-r56p0-packaged.zip` **dan** seluruh 28 file terhadap `advan-x1-manifest-r56p0.txt`:
 
 - **Ditambahkan (24)**: `libr56shim.so`, `libged.so`, `mt6789/libmtk_mali_user.so`, `vendor.mediatek.hardware.graphics-V1-ndk.so`, `arm.graphics-V5-ndk.so`, `android.hardware.graphics.common-V7-ndk.so`, `libc++.so` *(patched `_ZNSt3__113__hash_memoryEPKvm`)*, `libdmabufheap.so` *(patched `_ZN15BufferAllocatorD1Ev/D2Ev`)*, `hw/android.hardware.graphics.allocator-V2-mediatek.so`, `hw/mapper.donor.so`, `hw/mapper.mediatek.so`, `hw/mt6789/android.hardware.graphics.mapper@4.0-impl-rom.so`, 4 binary `bin/hw/*` (`0755`, termasuk wrapper `allocator@4.0-service-mediatek.hidl.mt6789`), serta 8 file `etc/` (`mali_platform.config`, `vintf/manifest/*`, `gralloc/*.xml`).
 - **Diubah (4)**: `lib64/egl/mt6789/libGLES_mali.so` (52.03 MB), `lib64/hw/mt6789/vulkan.mali.so`, `lib64/libgpud.so`, `lib64/hw/mt6789/android.hardware.graphics.mapper@4.0-impl-mediatek.so`.
@@ -160,7 +160,7 @@ Pastikan biner di `bin/Linux/x86_64/` memiliki izin eksekusi (`chmod +x bin/Linu
 | `POST` | `/api/payload/sync` | Unduh ulang `mesa-advan-x1.zip` (`advan-x1-latest`), verifikasi SHA-256, ekstrak ke `payload/vendor/`. |
 | `POST` | `/api/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mesa, streaming log (`application/x-ndjson`). |
 | `GET` | `/api/r54/status` | Status manifest `r56p0` vc31, daftar 28 file + 5 symlink, 34 properti platform/EGL YUV/profiler, aturan `file_contexts.add`, dan toolchain. |
-| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r38-to-r56p0-packaged.zip` (`r56p0-latest`), verifikasi SHA-256 arsip + 28 file, ekstrak ke `payload_r54/vendor/`. |
+| `POST` | `/api/r54/payload/sync` | Unduh ulang `advan-x1-payload-r38-to-r56p0-packaged.zip` (`payload-r56p0-latest`), verifikasi SHA-256 arsip + 28 file, ekstrak ke `payload_r54/vendor/`. |
 | `POST` | `/api/r54/patch` | Upload `vendor.img` (`multipart/form-data`) untuk patch Mali `r56p0` vc31, streaming log (`application/x-ndjson`). |
 | `GET` | `/api/download/:jobId` | Unduh file `vendor.img` hasil patch (Mesa maupun `r56p0`). |
 

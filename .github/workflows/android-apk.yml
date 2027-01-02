@@ -24,7 +24,7 @@ on:
       r56_payload_tag:
         description: "Release tag di ilfaraketik1/r56p0-payload"
         required: false
-        default: "r56p0-latest"
+        default: "payload-r56p0-latest"
         type: string
 
 permissions:
@@ -73,7 +73,7 @@ jobs:
 
       - name: Download & verify Mali-G57 r56p0 payload
         env:
-          R56_TAG: ${{ inputs.r56_payload_tag || 'r56p0-latest' }}
+          R56_TAG: ${{ inputs.r56_payload_tag || 'payload-r56p0-latest' }}
         run: |
           set -euo pipefail
           BASE_URL="https://github.com/ilfaraketik1/r56p0-payload/releases/download/${R56_TAG}"

@@ -126,7 +126,8 @@
     "config_context": "u:object_r:vendor_configs_file:s0",
     "rules_file": "payload/file_contexts.add",
     "sepolicy_rule": "payload/sepolicy.rule",
-    "live_rule": "allow hal_graphics_allocator_default hal_graphics_allocator_default_exec file execute_no_trans"
+    "live_rule": "allow hal_graphics_allocator_default hal_graphics_allocator_default_exec file execute_no_trans",
+    "tmpfs_lnk_file_rule": "allow domain tmpfs lnk_file { read open getattr }"
   },
   "system_prop": {
     "mali_platform_props": 2,
