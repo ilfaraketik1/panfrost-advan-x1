@@ -520,6 +520,18 @@ class R54Patcher(private val context: Context) {
         log("  spoof GPU: ${spoof.label} (${patches.size} patch, sha256 ${digest.take(12)}...)")
     }
 
+    private fun collectRcFilesRecursive(dir: File): List<File> {
+        val out = mutableListOf<File>()
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory) {
+                out.addAll(collectRcFilesRecursive(child))
+            } else if (child.isFile && child.name.endsWith(".rc")) {
+                out.add(child)
+            }
+        }
+        return out
+    }
+
     private suspend fun patchAllocatorInitRc(
         vendorRoot: File,
         log: suspend (String) -> Unit,
@@ -529,19 +541,34 @@ class R54Patcher(private val context: Context) {
 
         val addedEtcFiles = mutableListOf<String>()
         var rewrittenCount = 0
+        var replacedBinCount = 0
         var hasV2Service = false
 
-        initDir.listFiles()?.forEach { rcFile ->
-            if (!rcFile.isFile || !rcFile.name.endsWith(".rc")) return@forEach
+        for (rcFile in collectRcFilesRecursive(initDir)) {
+            val relName = rcFile.relativeTo(initDir).path.replace('\\', '/')
             val content = rcFile.readText()
-            if (content.contains(ALLOC_V2_DIRECT)) {
+            if (ALLOC_V2_SERVICE_REGEX.containsMatchIn(content)) {
                 hasV2Service = true
             }
             if (ALLOC_WRAPPER_REGEX.containsMatchIn(content)) {
                 val updated = ALLOC_WRAPPER_REGEX.replace(content, ALLOC_HIDL_DIRECT)
                 rcFile.writeText(updated)
                 rewrittenCount++
-                log("  init rc: bypass alloc-wrapper -> HIDL direct (${rcFile.name})")
+                log("  init rc: bypass alloc-wrapper -> HIDL direct ($relName)")
+            }
+        }
+
+        val hidlRealFile = File(vendorRoot, ALLOC_HIDL_DIRECT_REL)
+        if (hidlRealFile.isFile) {
+            for (wrapperRel in ALLOC_WRAPPER_RELS) {
+                val wrapperFile = File(vendorRoot, wrapperRel)
+                wrapperFile.parentFile?.mkdirs()
+                hidlRealFile.copyTo(wrapperFile, overwrite = true)
+                wrapperFile.setReadable(true, false)
+                wrapperFile.setWritable(true, true)
+                wrapperFile.setExecutable(true, false)
+                replacedBinCount++
+                log("  bin: replace alloc-wrapper -> HIDL @4.0 direct ($wrapperRel)")
             }
         }
 
@@ -556,7 +583,7 @@ class R54Patcher(private val context: Context) {
             log("  init rc: added $ALLOC_V2_RC_REL (AIDL V2 direct, tanpa execute_no_trans)")
         }
 
-        if (rewrittenCount == 0 && hasV2Service) {
+        if (rewrittenCount == 0 && replacedBinCount == 0 && hasV2Service) {
             log("  init rc: HIDL/AIDL allocator direct sudah terkonfigurasi")
         }
         return addedEtcFiles
@@ -922,12 +949,22 @@ class R54Patcher(private val context: Context) {
         private const val MALI_R56P0_DRIVER_EXPECTED_SIZE = 52034337L
         private const val ALLOC_HIDL_DIRECT =
             "/vendor/bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789"
+        private const val ALLOC_HIDL_DIRECT_REL =
+            "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.hidl.mt6789"
+        private val ALLOC_WRAPPER_RELS = listOf(
+            "bin/hw/android.hardware.graphics.allocator@4.0-service-mediatek",
+            "bin/hw/mt6789/android.hardware.graphics.allocator@4.0-service-mediatek.mt6789",
+        )
         private const val ALLOC_V2_DIRECT =
             "/vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek"
         private const val ALLOC_V2_RC_REL =
             "etc/init/android.hardware.graphics.allocator-V2-service-mediatek.rc"
+        private val ALLOC_V2_SERVICE_REGEX = Regex(
+            """^\s*service\s+\S+\s+/vendor/bin/hw/android\.hardware\.graphics\.allocator-V2-service-mediatek(?:\s|$)""",
+            RegexOption.MULTILINE,
+        )
         private val ALLOC_WRAPPER_REGEX =
-            Regex("""/vendor/bin/hw/(?:mt6789/)?android\.hardware\.graphics\.allocator@4\.0-service-mediatek(?:\.mt6789)?(?=\s|$)""")
+            Regex("""/vendor/bin/hw/(?:mt6789/)?android\.hardware\.graphics\.allocator@4\.0-service-mediatek(?:\.mt6789)?(?=\s|"|'|$)""")
         private val ALLOC_V2_RC_CONTENT = listOf(
             "service vendor.gralloc-v2 /vendor/bin/hw/android.hardware.graphics.allocator-V2-service-mediatek",
             "    interface aidl android.hardware.graphics.allocator.IAllocator/default",
